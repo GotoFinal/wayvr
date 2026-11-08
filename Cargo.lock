@@ -6289,6 +6289,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",
+ "wayland-protocols-plasma",
  "wayland-scanner",
  "wayvr-ipc",
  "wgui",

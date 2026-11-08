@@ -93,6 +93,9 @@ pub struct AppState {
     #[cfg(feature = "pipewire")]
     pub screencast_manager: Option<ScreenCastManager>,
 
+    #[cfg(feature = "wayland")]
+    pub kwin: Option<crate::subsystem::kwin::KwinManager>,
+
     pub delta_time: f32,
 }
 
@@ -216,6 +219,15 @@ impl AppState {
             )
             .ok();
 
+        #[cfg(feature = "wayland")]
+        let kwin = if crate::subsystem::kwin::KwinManager::is_kde_session() {
+            crate::subsystem::kwin::KwinManager::new()
+                .log_err("Could not initialize KWin integration. Window overlays will not work.")
+                .ok()
+        } else {
+            None
+        };
+
         let executor = wlx_common::async_executor::create_local();
 
         feats.whisper = cfg!(feature = "whisper");
@@ -255,6 +267,9 @@ impl AppState {
 
             #[cfg(feature = "pipewire")]
             screencast_manager,
+
+            #[cfg(feature = "wayland")]
+            kwin,
 
             delta_time: 1.0 / 120.0,
             session,

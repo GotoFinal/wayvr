@@ -1,6 +1,8 @@
 pub mod dbus;
 pub mod hid;
 pub mod input;
+#[cfg(feature = "wayland")]
+pub mod kwin;
 pub mod notifications;
 
 pub mod clipboard;

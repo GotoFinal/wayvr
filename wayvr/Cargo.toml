@@ -26,7 +26,14 @@ openvr = ["dep:json", "dep:ovr_overlay"]
 openxr = ["dep:libmonado", "dep:openxr", "dep:prost"]
 osc = ["dep:rosc"]
 pipewire = ["dep:pipewire", "wlx-capture/pipewire"]
-wayland = ["dep:calloop", "dep:calloop-wayland-source", "pipewire", "wlx-capture/wlr", "xkbcommon/wayland"]
+wayland = [
+  "dep:calloop",
+  "dep:calloop-wayland-source",
+  "dep:wayland-protocols-plasma",
+  "pipewire",
+  "wlx-capture/wlr",
+  "xkbcommon/wayland",
+]
 whisper = ["dep:whisper-rs"]
 x11 = ["dep:xcb", "wlx-capture/xshm", "xkbcommon/x11"]
 
@@ -64,6 +71,7 @@ uuid = { workspace = true }
 wayland-client = { workspace = true }
 wayland-protocols = { workspace = true, features = ["server", "staging"] }
 wayland-protocols-misc = { workspace = true }
+wayland-protocols-plasma = { version = "0.3.12", features = ["client"], optional = true }
 wayland-scanner = "0.31.10"
 xdg.workspace = true
 

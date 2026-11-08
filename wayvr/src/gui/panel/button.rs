@@ -21,7 +21,7 @@ use wgui::{
     parser::{self, AttribPair, CustomAttribsInfoOwned, Fetchable, ParserState, TemplateParams},
     taffy,
     widget::EventResult,
-    windowing::context_menu::{Blueprint, ContextMenu, OpenParams},
+    windowing::context_menu::{Blueprint, Button, Cell, ContextMenu, OpenParams},
 };
 use wlx_common::{config::HandsfreePointer, overlays::ToastTopic};
 
@@ -529,6 +529,73 @@ pub(super) fn setup_custom_button<S: 'static>(
                     )));
                     Ok(EventResult::Consumed)
                 }),
+                #[cfg(feature = "wayland")]
+                "::KdeWindowMenu" => {
+                    let context_menu = context_menu.clone();
+                    let on_custom_attribs = on_custom_attribs.clone();
+
+                    Box::new(move |_common, data, app, _| {
+                        if !test_button(data) || !test_duration(&button, app) {
+                            return Ok(EventResult::Pass);
+                        }
+
+                        let cells = kde_window_menu_cells(app);
+                        context_menu.borrow_mut().open(OpenParams {
+                            on_custom_attribs: Some(on_custom_attribs.clone()),
+                            blueprint: Blueprint::Cells(Rc::new(cells)),
+                            position: data.metadata.get_mouse_pos_absolute().unwrap().into(), // want panic
+                        });
+                        Ok(EventResult::Consumed)
+                    })
+                }
+                #[cfg(feature = "wayland")]
+                "::NewKdeWindow" => {
+                    // optional arg: KWin window UUID; none = currently active desktop window
+                    let uuid: Option<Arc<str>> = args.next().map(Into::into);
+
+                    Box::new(move |_common, data, app, _| {
+                        if !test_button(data) || !test_duration(&button, app) {
+                            return Ok(EventResult::Pass);
+                        }
+
+                        // already popped out: bring that overlay in front instead of a duplicate
+                        if let Some(existing) =
+                            crate::overlays::screen::kde_window::existing_overlay(uuid.as_deref(), app)
+                        {
+                            app.tasks.enqueue(TaskType::Overlay(OverlayTask::ResetOverlay(
+                                OverlaySelector::Name(existing),
+                            )));
+                            return Ok(EventResult::Consumed);
+                        }
+
+                        let name = crate::overlays::screen::kde_window::new_kde_window_name();
+                        let uuid = uuid.clone();
+                        app.tasks.enqueue(TaskType::Overlay(OverlayTask::Spawn(
+                            OverlaySelector::Name(name.clone()),
+                            SpawnPos::Spread,
+                            Box::new(move |app| {
+                                match crate::overlays::screen::kde_window::new_kde_window(
+                                    name,
+                                    uuid.as_deref(),
+                                    app,
+                                ) {
+                                    Ok(owc) => Some(owc),
+                                    Err(e) => {
+                                        log::warn!("Could not pop out window: {e:?}");
+                                        Toast::new(
+                                            ToastTopic::Error,
+                                            Some(Translation::from_raw_text("Window overlay")),
+                                            Translation::from_raw_text(format!("{e}")),
+                                        )
+                                        .submit(app);
+                                        None
+                                    }
+                                }
+                            }),
+                        )));
+                        Ok(EventResult::Consumed)
+                    })
+                }
                 "::CleanupMirrors" => Box::new(move |_common, data, app, _| {
                     if !test_button(data) || !test_duration(&button, app) {
                         return Ok(EventResult::Pass);
@@ -858,4 +925,51 @@ fn shell_on_tick(state: &ShellButtonState) {
     if let Ok(Some(_)) = child.try_wait() {
         mut_state.child = None;
     }
+}
+
+/// Context menu listing KDE desktop windows that can be popped out into their own overlay.
+#[cfg(feature = "wayland")]
+fn kde_window_menu_cells(app: &AppState) -> Vec<Cell> {
+    const MAX_TITLE: usize = 48;
+
+    fn cell(title: String, action: String) -> Cell {
+        Cell::Button(Button {
+            title: Translation::from_raw_text(title),
+            attribs: vec![AttribPair {
+                attrib: "_press".into(),
+                value: action.into(),
+            }],
+            ..Default::default()
+        })
+    }
+
+    let Some(kwin) = app.kwin.as_ref() else {
+        return vec![cell(
+            "KWin integration unavailable".into(),
+            "::ContextMenuClose".into(),
+        )];
+    };
+
+    let mut cells = Vec::new();
+    let windows = kwin.windows();
+    if windows.is_empty() {
+        cells.push(cell("No windows".into(), "::ContextMenuClose".into()));
+    }
+    for w in windows {
+        let mut title = if w.title.is_empty() {
+            w.app_id.clone()
+        } else {
+            w.title.clone()
+        };
+        if title.chars().count() > MAX_TITLE {
+            title = title.chars().take(MAX_TITLE - 1).collect::<String>() + "…";
+        }
+        if w.is_active() {
+            title = format!("● {title}");
+        } else if w.is_minimized() {
+            title = format!("({title})");
+        }
+        cells.push(cell(title, format!("::NewKdeWindow {}", w.uuid)));
+    }
+    cells
 }
