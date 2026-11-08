@@ -199,6 +199,28 @@
 ## Enable / disable sliding windows back and forth with the scroll action
 #allow_sliding: true
 
+## Speed multiplier for sliding windows back and forth while grabbing
+#grab_stick_distance_speed: 1.0
+
+## While grabbing, keep the overlay's orientation relative to your hand (it tilts and rolls
+## with the hand) instead of turning it to face you. Holding the right-click modifier while
+## grabbing inverts this setting.
+#grab_follow_rotation: false
+
+## Smoothing of a grabbed overlay, as reaction speed in 1/s (higher = snappier). 0 = off.
+## XSOverlay-like values: 15 / 25
+#grab_position_damping: 0.0
+#grab_rotation_damping: 0.0
+
+## Resize a grabbed overlay with the scroll X axis (thumbstick left/right).
+## Full deflection for one second scales by e^value; right = bigger, negative inverts. 0 = off.
+#grab_stick_scale_speed: 0.0
+
+## XSOverlay-style resize: while grabbing, hold the trigger and move your hand forward/back.
+## Moving the hand 1 m scales by e^value; forward = bigger, negative inverts. 0 = off
+## (then trigger + scroll Y resizes, as before).
+#grab_scale_gesture_speed: 0.0
+
 ## When enabled, the mouse pointer will not be moved on the screen, unless the trigger is touched
 ## allowing for moving both pointers off the screens to the keyboard, while keeping the cursor position
 ## unchanged, for when the desktop is configured to move the focus with the mouse cursor

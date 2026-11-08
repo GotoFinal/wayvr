@@ -9,6 +9,7 @@ use smallvec::{SmallVec, smallvec};
 use strum::{AsRefStr, EnumIs};
 use wayvr_ipc::packet_client::{HandsfreeAction, HandsfreeParams};
 use wlx_common::common::LeftRight;
+use wlx_common::config::GeneralConfig;
 use wlx_common::windowing::{OverlayWindowState, Positioning};
 
 use crate::backend::task::{InputTask, OverlayTask};
@@ -446,6 +447,8 @@ pub struct GrabData {
     pub offset: Affine3A,
     pub grabbed_id: OverlayID,
     pub grab_anchor: bool,
+    /// hand position on the previous frame, used by the scale gesture
+    pub last_hand_pos: Vec3A,
 }
 
 #[repr(u8)]
@@ -914,6 +917,7 @@ fn start_grab(par: StartGrabParams) {
         offset,
         grabbed_id: id,
         grab_anchor,
+        last_hand_pos: pointer.pose.translation,
     });
 
     app.tasks.enqueue(TaskType::Overlay(OverlayTask::Modify(
@@ -987,6 +991,73 @@ fn handle_scale(transform: &mut Affine3A, scroll_y: f32) {
         .mul_scalar(0.025f32.mul_add(-scroll_y, 1.0));
 }
 
+/// scroll X below this is ignored for resizing while grabbing
+const GRAB_STICK_DEADZONE: f32 = 0.3;
+
+/// Multiply the scale of a grabbed overlay (and its grab offset) by `factor`.
+fn apply_grab_scale(transform: &mut Affine3A, offset: &mut Affine3A, factor: f32) {
+    if !factor.is_finite() || factor <= 0.0 {
+        return;
+    }
+    let cur_scale = transform.x_axis.length();
+    if (cur_scale < 0.1 && factor < 1.0) || (cur_scale > 20. && factor > 1.0) {
+        return;
+    }
+    transform.matrix3 = transform.matrix3.mul_scalar(factor);
+    offset.matrix3 = offset.matrix3.mul_scalar(factor);
+}
+
+/// Per-frame interpolation weight for an exponential smoothing rate in 1/s. 0 = no smoothing.
+fn smoothing_alpha(rate: f32, dt: f32) -> f32 {
+    if rate > f32::EPSILON {
+        (1.0 - (-rate * dt).exp()).clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// Move a grabbed `transform` to where the grabbing hand puts it.
+/// `free_rotation`: keep the orientation relative to the hand, otherwise face the HMD.
+fn follow_grab(
+    transform: &mut Affine3A,
+    pointer_pose: &Affine3A,
+    offset: &mut Affine3A,
+    free_rotation: bool,
+    hmd: &Affine3A,
+    config: &GeneralConfig,
+    dt: f32,
+) {
+    let target = if free_rotation {
+        *pointer_pose * *offset
+    } else {
+        let mut target = *transform;
+        let scale = scalar_scale(&target);
+        target.translation = pointer_pose.transform_point3a(offset.translation);
+        realign(&mut target, hmd, scale, config.snap_angle_deg);
+
+        if config.grab_follow_rotation {
+            // keep the HMD-facing orientation when switching back to free rotation
+            offset.matrix3 = pointer_pose.matrix3.inverse() * target.matrix3;
+        }
+        target
+    };
+
+    let alpha_pos = smoothing_alpha(config.grab_position_damping, dt);
+    let alpha_rot = smoothing_alpha(config.grab_rotation_damping, dt);
+    if alpha_pos >= 1.0 && alpha_rot >= 1.0 {
+        *transform = target;
+        return;
+    }
+
+    let (_, cur_rot, cur_pos) = transform.to_scale_rotation_translation();
+    let (tgt_scale, tgt_rot, tgt_pos) = target.to_scale_rotation_translation();
+    *transform = Affine3A::from_scale_rotation_translation(
+        tgt_scale,
+        cur_rot.slerp(tgt_rot, alpha_rot),
+        cur_pos.lerp(tgt_pos, alpha_pos),
+    );
+}
+
 #[allow(clippy::too_many_lines)]
 fn handle_grabbed<O>(idx: usize, overlay: &mut OverlayWindowData<O>, app: &mut AppState)
 where
@@ -1006,73 +1077,73 @@ where
             return;
         };
 
-        let scroll_factor = 90.0 * app.delta_time;
+        let config = &app.session.config;
+        let dt = app.delta_time;
+        let scroll_factor = 90.0 * dt;
 
-        if grab_anchor {
-            if pointer.now.click {
-                pointer.interaction.mode = PointerMode::Special;
-                let grab_dist = grab_data.offset.translation.length().clamp(0.5, 5.0) * 0.2 + 0.4;
-                handle_scale(
-                    &mut app.anchor,
-                    pointer.now.scroll_y * grab_dist * scroll_factor,
-                );
-                handle_scale(
-                    &mut grab_data.offset,
-                    pointer.now.scroll_y * grab_dist * scroll_factor,
-                );
-            } else if app.session.config.allow_sliding && pointer.now.scroll_y.is_finite() {
-                // single grab push/pull
-                let grab_dist = grab_data.offset.translation.length().clamp(0.5, 5.0);
-                grab_data.offset.translation.z -=
-                    pointer.now.scroll_y * scroll_factor * 0.02 * grab_dist;
-                grab_data.offset.translation.z = grab_data.offset.translation.z.min(-0.05);
-            }
-            if pointer.now.click_modifier_right {
-                app.anchor = pointer.pose * grab_data.offset;
-            } else {
-                app.anchor.translation =
-                    pointer.pose.transform_point3a(grab_data.offset.translation);
-                let scale = scalar_scale(&app.anchor);
-                realign(
-                    &mut app.anchor,
-                    &app.input_state.hmd,
-                    scale,
-                    app.session.config.snap_angle_deg,
-                );
+        // hand motion along the pointing direction since the last frame (scale gesture)
+        let hand_pos = pointer.pose.translation;
+        let hand_fwd = pointer
+            .pose
+            .transform_vector3a(Vec3A::NEG_Z)
+            .normalize_or_zero();
+        let hand_delta = (hand_pos - grab_data.last_hand_pos).dot(hand_fwd);
+        grab_data.last_hand_pos = hand_pos;
+
+        let target = if grab_anchor {
+            &mut app.anchor
+        } else {
+            &mut overlay_state.transform
+        };
+
+        let mut scale_factor = 1.0f32;
+        if pointer.now.click {
+            // grab + click: resize
+            pointer.interaction.mode = PointerMode::Special;
+            let grab_dist = grab_data.offset.translation.length().clamp(0.5, 5.0) * 0.2 + 0.4;
+            handle_scale(target, pointer.now.scroll_y * grab_dist * scroll_factor);
+            handle_scale(
+                &mut grab_data.offset,
+                pointer.now.scroll_y * grab_dist * scroll_factor,
+            );
+            if config.grab_scale_gesture_speed.abs() > f32::EPSILON {
+                scale_factor *= (config.grab_scale_gesture_speed * hand_delta).exp();
             }
         } else {
-            // single grab resize
-            if pointer.now.click {
-                pointer.interaction.mode = PointerMode::Special;
-                let grab_dist = grab_data.offset.translation.length().clamp(0.5, 5.0) * 0.2 + 0.4;
-                handle_scale(
-                    &mut overlay_state.transform,
-                    pointer.now.scroll_y * grab_dist * scroll_factor,
-                );
-                handle_scale(
-                    &mut grab_data.offset,
-                    pointer.now.scroll_y * grab_dist * scroll_factor,
-                );
-            } else if app.session.config.allow_sliding && pointer.now.scroll_y.is_finite() {
+            let (scroll_x, scroll_y) = (pointer.now.scroll_x, pointer.now.scroll_y);
+            let stick_scale = config.grab_stick_scale_speed.abs() > f32::EPSILON
+                && scroll_x.is_finite()
+                && scroll_x.abs() > GRAB_STICK_DEADZONE
+                && scroll_x.abs() > scroll_y.abs();
+
+            if stick_scale {
+                // single grab resize via scroll X
+                scale_factor *= (config.grab_stick_scale_speed * scroll_x * dt).exp();
+            } else if config.allow_sliding && scroll_y.is_finite() {
                 // single grab push/pull
                 let grab_dist = grab_data.offset.translation.length().clamp(0.5, 5.0);
                 grab_data.offset.translation.z -=
-                    pointer.now.scroll_y * scroll_factor * 0.02 * grab_dist;
+                    scroll_y * scroll_factor * 0.02 * grab_dist * config.grab_stick_distance_speed;
                 grab_data.offset.translation.z = grab_data.offset.translation.z.min(-0.05);
             }
-            if pointer.now.click_modifier_right {
-                overlay_state.transform = pointer.pose * grab_data.offset;
-            } else {
-                let scale = scalar_scale(&overlay_state.transform);
-                overlay_state.transform.translation =
-                    pointer.pose.transform_point3a(grab_data.offset.translation);
-                realign(
-                    &mut overlay_state.transform,
-                    &app.input_state.hmd,
-                    scale,
-                    app.session.config.snap_angle_deg,
-                );
-            }
+        }
+        if (scale_factor - 1.0).abs() > f32::EPSILON {
+            apply_grab_scale(target, &mut grab_data.offset, scale_factor);
+        }
+
+        // click_modifier_right inverts grab_follow_rotation while held
+        let free_rotation = config.grab_follow_rotation != pointer.now.click_modifier_right;
+        follow_grab(
+            target,
+            &pointer.pose,
+            &mut grab_data.offset,
+            free_rotation,
+            &app.input_state.hmd,
+            config,
+            dt,
+        );
+
+        if !grab_anchor {
             overlay.config.pause_movement = true;
             overlay.config.dirty = true;
         }

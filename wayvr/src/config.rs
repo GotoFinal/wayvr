@@ -174,6 +174,13 @@ pub struct AutoSettings {
     pub stt_provider: SttProviderKind,
     pub whisper_recent_languages: Vec<Arc<str>>,
     pub config_version: u32,
+    // fork
+    pub grab_follow_rotation: bool,
+    pub grab_position_damping: f32,
+    pub grab_rotation_damping: f32,
+    pub grab_stick_distance_speed: f32,
+    pub grab_stick_scale_speed: f32,
+    pub grab_scale_gesture_speed: f32,
 }
 
 fn get_settings_path() -> PathBuf {
@@ -255,6 +262,12 @@ pub fn save_settings(config: &GeneralConfig) -> anyhow::Result<()> {
         stt_provider: config.stt_provider,
         whisper_recent_languages: config.whisper_recent_languages.clone(),
         config_version: CONFIG_VERSION,
+        grab_follow_rotation: config.grab_follow_rotation,
+        grab_position_damping: config.grab_position_damping,
+        grab_rotation_damping: config.grab_rotation_damping,
+        grab_stick_distance_speed: config.grab_stick_distance_speed,
+        grab_stick_scale_speed: config.grab_stick_scale_speed,
+        grab_scale_gesture_speed: config.grab_scale_gesture_speed,
     };
 
     let json = serde_json::to_string_pretty(&conf).unwrap(); // want panic

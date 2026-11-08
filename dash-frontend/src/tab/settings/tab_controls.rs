@@ -208,6 +208,13 @@ impl State {
 			options_checkbox(par.mp, c, SettingType::FocusFollowsMouseMode)?;
 			options_checkbox(par.mp, c, SettingType::MiddleGrabsSingle)?;
 			options_checkbox(par.mp, c, SettingType::AllowSliding)?;
+			// fork: XSOverlay-style grab
+			options_checkbox(par.mp, c, SettingType::GrabFollowRotation)?;
+			options_slider(par.mp, c, SettingType::GrabPositionDamping, 0.0, 50.0, 1.0)?;
+			options_slider(par.mp, c, SettingType::GrabRotationDamping, 0.0, 50.0, 1.0)?;
+			options_slider(par.mp, c, SettingType::GrabStickDistanceSpeed, 0.0, 5.0, 0.1)?;
+			options_slider(par.mp, c, SettingType::GrabStickScaleSpeed, -3.0, 3.0, 0.1)?;
+			options_slider(par.mp, c, SettingType::GrabScaleGestureSpeed, -10.0, 10.0, 0.5)?;
 			options_slider(par.mp, c, SettingType::SnapAngleDeg, 0., 45., 5.)?;
 
 			if monado_or_openvr {

@@ -430,6 +430,37 @@ pub struct GeneralConfig {
 	#[serde(default = "def_true")]
 	pub allow_sliding: bool,
 
+	/// While grabbing, the overlay keeps its orientation relative to the hand (full 6DoF follow)
+	/// instead of turning to face the HMD. Holding click_modifier_right inverts this while grabbing.
+	#[serde(default)]
+	pub grab_follow_rotation: bool,
+
+	/// Smoothing of the grabbed overlay's position, as a reaction speed in 1/s
+	/// (higher = snappier, e.g. 15). 0 = no smoothing.
+	#[serde(default)]
+	pub grab_position_damping: f32,
+
+	/// Smoothing of the grabbed overlay's rotation, as a reaction speed in 1/s
+	/// (higher = snappier, e.g. 25). 0 = no smoothing.
+	#[serde(default)]
+	pub grab_rotation_damping: f32,
+
+	/// Multiplier for push/pull speed (scroll Y while grabbing, see allow_sliding).
+	#[serde(default = "def_one")]
+	pub grab_stick_distance_speed: f32,
+
+	/// Scale a grabbed overlay with scroll X (thumbstick left/right) while grabbing.
+	/// Value is the scale rate: full deflection for 1 s scales by e^value. Right = bigger.
+	/// Negative inverts. 0 = disabled.
+	#[serde(default)]
+	pub grab_stick_scale_speed: f32,
+
+	/// XSOverlay-style scale gesture: while grabbing, hold click (trigger) and move the hand
+	/// forward/back along the pointer direction. Moving the hand 1 m scales by e^value;
+	/// forward = bigger, negative inverts. 0 = disabled (trigger + scroll Y scaling stays available).
+	#[serde(default)]
+	pub grab_scale_gesture_speed: f32,
+
 	#[serde(default)]
 	pub focus_follows_mouse_mode: bool,
 
@@ -628,6 +659,12 @@ pub enum SettingType {
 	DoubleCursorFix,
 	EnableWatch,
 	FocusFollowsMouseMode,
+	GrabFollowRotation,
+	GrabPositionDamping,
+	GrabRotationDamping,
+	GrabScaleGestureSpeed,
+	GrabStickDistanceSpeed,
+	GrabStickScaleSpeed,
 	GridOpacity,
 	HandsfreeAltTab,
 	HandsfreePointer,
@@ -688,6 +725,7 @@ impl SettingType {
 			Self::DoubleCursorFix => SettingVarRef::Bool(&mut config.double_cursor_fix),
 			Self::EnableWatch => SettingVarRef::Bool(&mut config.enable_watch),
 			Self::FocusFollowsMouseMode => SettingVarRef::Bool(&mut config.focus_follows_mouse_mode),
+			Self::GrabFollowRotation => SettingVarRef::Bool(&mut config.grab_follow_rotation),
 			Self::ShowGrabHelp => SettingVarRef::Bool(&mut config.show_grab_help),
 			Self::InvertScrollDirectionX => SettingVarRef::Bool(&mut config.invert_scroll_direction_x),
 			Self::InvertScrollDirectionY => SettingVarRef::Bool(&mut config.invert_scroll_direction_y),
@@ -713,6 +751,11 @@ impl SettingType {
 			Self::DefaultCurvature => SettingVarRef::F32(&mut config.default_curvature),
 			Self::DefaultOpacity => SettingVarRef::F32(&mut config.default_opacity),
 			Self::DefaultOverlayScale => SettingVarRef::F32(&mut config.default_overlay_scale),
+			Self::GrabPositionDamping => SettingVarRef::F32(&mut config.grab_position_damping),
+			Self::GrabRotationDamping => SettingVarRef::F32(&mut config.grab_rotation_damping),
+			Self::GrabScaleGestureSpeed => SettingVarRef::F32(&mut config.grab_scale_gesture_speed),
+			Self::GrabStickDistanceSpeed => SettingVarRef::F32(&mut config.grab_stick_distance_speed),
+			Self::GrabStickScaleSpeed => SettingVarRef::F32(&mut config.grab_stick_scale_speed),
 			Self::GridOpacity => SettingVarRef::F32(&mut config.grid_opacity),
 			Self::LongPressDuration => SettingVarRef::F32(&mut config.long_press_duration),
 			Self::MouseSpeed => SettingVarRef::F32(&mut config.wvr_mouse_speed),
