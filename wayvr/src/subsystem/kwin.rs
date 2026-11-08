@@ -3,8 +3,8 @@
 //! Uses two KWin-private Wayland protocols that KWin only refuses to *sandboxed* clients:
 //! - `org_kde_plasma_window_management`: list windows, track title/geometry/active state,
 //!   and request activation (same thing the Plasma taskbar does).
-//! - `zkde_screencast_unstable_v1`: ask KWin for a PipeWire stream of one window by UUID,
-//!   without going through the xdg-desktop-portal picker dialog.
+//! - `zkde_screencast_unstable_v1`: ask KWin for a PipeWire stream of one window by UUID, or of a
+//!   whole output, without going through the xdg-desktop-portal picker dialog.
 //!
 //! A dedicated thread owns the Wayland event queue and keeps [`KwinShared`] up to date.
 //! Requests are sent from the main thread through the (thread-safe) proxies.
@@ -19,7 +19,10 @@ use anyhow::Context;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::wl_registry::WlRegistry,
+    protocol::{
+        wl_output::{self, WlOutput},
+        wl_registry::WlRegistry,
+    },
 };
 use wayland_protocols_plasma::{
     plasma_window_management::client::{
@@ -78,6 +81,8 @@ struct WindowEntry {
 #[derive(Default)]
 pub struct KwinShared {
     windows: HashMap<Arc<str>, WindowEntry>,
+    /// wl_output connector name (e.g. "DP-3") → output bound on our connection.
+    outputs: HashMap<Arc<str>, WlOutput>,
     next_seq: u64,
     dead: bool,
 }
@@ -147,14 +152,34 @@ impl KwinManager {
             shared: shared.clone(),
         };
 
+        // Outputs, for whole-screen streams. Names arrive with wl_output v4 `name`.
+        // (Hotplug is not handled; WayVR does not handle screen changes at runtime either.)
+        let output_globals: Vec<(u32, u32)> = globals.contents().with_list(|list| {
+            list.iter()
+                .filter(|g| g.interface == WlOutput::interface().name)
+                .map(|g| (g.name, g.version))
+                .collect()
+        });
+        for (name, version) in output_globals {
+            if version < 4 {
+                log::warn!("wl_output v{version} has no name; KWin screen streams disabled for it");
+                continue;
+            }
+            let _: WlOutput = globals.registry().bind(name, 4, &qh, ());
+        }
+
         // Populate the initial window list (window_with_uuid → get_window_by_uuid → properties).
         for _ in 0..3 {
             queue.roundtrip(&mut dispatch)?;
         }
-        log::info!(
-            "KWin integration ready: {} windows known",
-            lock(&shared).windows.len()
-        );
+        {
+            let shared = lock(&shared);
+            log::info!(
+                "KWin integration ready: {} windows, outputs {:?}",
+                shared.windows.len(),
+                shared.outputs.keys().collect::<Vec<_>>()
+            );
+        }
 
         thread::Builder::new()
             .name("kwin-wayland".into())
@@ -213,19 +238,59 @@ impl KwinManager {
     /// Request a PipeWire stream of the given window. `embed_cursor` paints the pointer into it.
     pub fn stream_window(&self, uuid: &str, embed_cursor: bool) -> KwinStream {
         let state = Arc::new(Mutex::new(KwinStreamState::Pending));
-        let pointer = if embed_cursor {
-            zkde_screencast_unstable_v1::Pointer::Embedded
-        } else {
-            zkde_screencast_unstable_v1::Pointer::Hidden
-        };
-        let proxy =
-            self.screencast
-                .stream_window(uuid.to_string(), pointer as u32, &self.qh, state.clone());
+        let proxy = self.screencast.stream_window(
+            uuid.to_string(),
+            pointer_mode(embed_cursor),
+            &self.qh,
+            state.clone(),
+        );
         let _ = self.conn.flush();
         KwinStream {
             state,
             proxy,
             conn: self.conn.clone(),
+        }
+    }
+
+    /// Request a PipeWire stream of a whole output by connector name (e.g. "DP-3").
+    /// None if KWin did not tell us about an output with that name.
+    pub fn stream_output(&self, name: &str, embed_cursor: bool) -> Option<KwinStream> {
+        let output = lock(&self.shared).outputs.get(name)?.clone();
+        let state = Arc::new(Mutex::new(KwinStreamState::Pending));
+        let proxy = self.screencast.stream_output(
+            &output,
+            pointer_mode(embed_cursor),
+            &self.qh,
+            state.clone(),
+        );
+        let _ = self.conn.flush();
+        Some(KwinStream {
+            state,
+            proxy,
+            conn: self.conn.clone(),
+        })
+    }
+}
+
+const fn pointer_mode(embed_cursor: bool) -> u32 {
+    if embed_cursor {
+        zkde_screencast_unstable_v1::Pointer::Embedded as u32
+    } else {
+        zkde_screencast_unstable_v1::Pointer::Hidden as u32
+    }
+}
+
+impl Dispatch<WlOutput, ()> for KwinDispatch {
+    fn event(
+        state: &mut Self,
+        proxy: &WlOutput,
+        event: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event {
+            lock(&state.shared).outputs.insert(name.into(), proxy.clone());
         }
     }
 }
@@ -350,11 +415,11 @@ impl Dispatch<ZkdeScreencastStreamUnstableV1, Arc<Mutex<KwinStreamState>>> for K
     ) {
         let new = match event {
             zkde_screencast_stream_unstable_v1::Event::Created { node } => {
-                log::info!("KWin window stream created, PipeWire node {node}");
+                log::info!("KWin stream created, PipeWire node {node}");
                 KwinStreamState::Created(node)
             }
             zkde_screencast_stream_unstable_v1::Event::Failed { error } => {
-                log::warn!("KWin window stream failed: {error}");
+                log::warn!("KWin stream failed: {error}");
                 KwinStreamState::Failed(error)
             }
             zkde_screencast_stream_unstable_v1::Event::Closed => KwinStreamState::Closed,

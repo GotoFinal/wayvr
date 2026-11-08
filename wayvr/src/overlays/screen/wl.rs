@@ -46,6 +46,20 @@ pub fn create_screen_renderer_wl(
         return Ok(Box::new(backend));
     }
 
+    // KDE: stream the output straight from KWin. No portal dialog, no restore tokens.
+    // Only for Auto, so picking a PipeWire method in settings still forces the portal.
+    if matches!(app.session.config.capture_method, CaptureMethod::Auto)
+        && let Some(stream) = app
+            .kwin
+            .as_ref()
+            .and_then(|kwin| kwin.stream_output(&output.name, true))
+    {
+        log::info!("{}: Using KWin screen stream (no portal)", output.name);
+        return Ok(Box::new(super::kde_screen::KwinScreenBackend::new(
+            output, stream,
+        )));
+    }
+
     log::info!("{}: Using Pipewire capture", output.name);
     let display_name = &*output.name;
 
