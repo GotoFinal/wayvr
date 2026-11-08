@@ -163,6 +163,7 @@ impl State {
 			options_slider(par.mp, c, SettingType::SpaceDragMultiplier, -10.0, 10.0, 0.5)?;
 			options_checkbox(par.mp, c, SettingType::SpaceDragAffectsWorld)?;
 			options_checkbox(par.mp, c, SettingType::SpaceDragUnlocked)?;
+			options_checkbox(par.mp, c, SettingType::SpaceControlsOnlyWhenHidden)?;
 
 			// openvr can only ever rotate yaw
 			if par.feats.monado {

@@ -70,6 +70,10 @@ impl PlayspaceMover {
         overlays: &mut OverlayWindowManager<OpenVrOverlayData>,
         app: &mut AppState,
     ) {
+        // space_controls_only_when_hidden: no new drag/rotate while overlays are shown
+        let start_blocked =
+            app.session.config.space_controls_only_when_hidden && overlays.is_set_shown();
+
         let universe = self.universe.clone();
 
         if let Some(data) = self.rotate.as_mut() {
@@ -109,7 +113,7 @@ impl PlayspaceMover {
             chaperone_mgr.commit_working_copy(EChaperoneConfigFile::EChaperoneConfigFile_Live);
         } else {
             for (i, pointer) in app.input_state.pointers.iter().enumerate() {
-                if pointer.now.space_rotate {
+                if pointer.now.space_rotate && !start_blocked {
                     let Some(mat) = get_working_copy(&universe, chaperone_mgr) else {
                         log::warn!("Can't space rotate - failed to get zero pose");
                         return;
@@ -165,7 +169,7 @@ impl PlayspaceMover {
             chaperone_mgr.commit_working_copy(EChaperoneConfigFile::EChaperoneConfigFile_Live);
         } else {
             for (i, pointer) in app.input_state.pointers.iter().enumerate() {
-                if pointer.now.space_drag {
+                if pointer.now.space_drag && !start_blocked {
                     let Some(mat) = get_working_copy(&universe, chaperone_mgr) else {
                         log::warn!("Can't space drag - failed to get zero pose");
                         return;

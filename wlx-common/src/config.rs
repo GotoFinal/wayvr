@@ -430,6 +430,11 @@ pub struct GeneralConfig {
 	#[serde(default = "def_true")]
 	pub allow_sliding: bool,
 
+	/// Playspace drag / rotate (all bindings of those actions) don't start while the overlay set is
+	/// shown, so the same buttons can click overlays. Playspace reset is not affected.
+	#[serde(default)]
+	pub space_controls_only_when_hidden: bool,
+
 	/// While grabbing, the overlay keeps its orientation relative to the hand (full 6DoF follow)
 	/// instead of turning to face the HMD. Holding click_modifier_right inverts this while grabbing.
 	#[serde(default)]
@@ -691,6 +696,7 @@ pub enum SettingType {
 	ShowGrabHelp,
 	ShowUsername,
 	SnapAngleDeg,
+	SpaceControlsOnlyWhenHidden,
 	SpaceDragAffectsWorld,
 	SpaceDragMultiplier,
 	SpaceDragUnlocked,
@@ -739,6 +745,7 @@ impl SettingType {
 			Self::ScreenRenderDown => SettingVarRef::Bool(&mut config.screen_render_down),
 			Self::SetsOnWatch => SettingVarRef::Bool(&mut config.sets_on_watch),
 			Self::ShowUsername => SettingVarRef::Bool(&mut config.show_username),
+			Self::SpaceControlsOnlyWhenHidden => SettingVarRef::Bool(&mut config.space_controls_only_when_hidden),
 			Self::SpaceDragAffectsWorld => SettingVarRef::Bool(&mut config.space_drag_affects_world),
 			Self::SpaceDragUnlocked => SettingVarRef::Bool(&mut config.space_drag_unlocked),
 			Self::SpaceGravityEnabled => SettingVarRef::Bool(&mut config.space_gravity_enabled),

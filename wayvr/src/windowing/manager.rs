@@ -1671,6 +1671,11 @@ impl<T> OverlayWindowManager<T> {
         }
     }
 
+    /// True while an overlay set is shown (not hidden via show_hide).
+    pub const fn is_set_shown(&self) -> bool {
+        self.current_set.is_some()
+    }
+
     pub fn show_hide(&mut self, app: &mut AppState) {
         if self.current_set.is_none() {
             let hmd = snap_upright(app.input_state.hmd, Vec3A::Y);

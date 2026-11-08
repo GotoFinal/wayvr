@@ -82,6 +82,11 @@ impl PlayspaceMover {
             return; // monado not available
         };
 
+        // space_controls_only_when_hidden: no new drag/rotate while overlays are shown, so the same
+        // buttons can click them. Running drags/rotations finish normally. Reset is not affected.
+        let start_blocked =
+            app.session.config.space_controls_only_when_hidden && overlays.is_set_shown();
+
         for pointer in &app.input_state.pointers {
             if pointer.now.space_reset {
                 if !pointer.before.space_reset {
@@ -149,7 +154,7 @@ impl PlayspaceMover {
         }
         // start space rotate
         for (i, pointer) in app.input_state.pointers.iter().enumerate() {
-            if pointer.now.space_rotate {
+            if pointer.now.space_rotate && !start_blocked {
                 let Ok(pose) = monado
                     .ipc
                     .get_reference_space_offset(ReferenceSpaceType::Stage)
@@ -213,7 +218,7 @@ impl PlayspaceMover {
         } else {
             // start space drag
             for (i, pointer) in app.input_state.pointers.iter().enumerate() {
-                if pointer.now.space_drag {
+                if pointer.now.space_drag && !start_blocked {
                     let Ok(pose) = monado
                         .ipc
                         .get_reference_space_offset(ReferenceSpaceType::Stage)

@@ -292,7 +292,9 @@
 		"GRAB_STICK_DISTANCE_SPEED": "Grab push/pull speed (stick)",
 		"GRAB_STICK_DISTANCE_SPEED_HELP": "Stick up/down while grabbing moves the window\naway/closer (needs sliding enabled)",
 		"GRAB_STICK_SCALE_SPEED": "Grab resize speed (stick)",
-		"GRAB_STICK_SCALE_SPEED_HELP": "Stick left/right while grabbing resizes the window.\nNegative inverts. 0 = off"
+		"GRAB_STICK_SCALE_SPEED_HELP": "Stick left/right while grabbing resizes the window.\nNegative inverts. 0 = off",
+		"SPACE_CONTROLS_ONLY_WHEN_HIDDEN": "Playspace drag/rotate only while overlays are hidden",
+		"SPACE_CONTROLS_ONLY_WHEN_HIDDEN_HELP": "Lets the same buttons (e.g. trackpad presses)\nclick windows while overlays are shown.\nPlayspace reset is not affected"
 	},
 	"APPLICATION_LAUNCHER": "Application launcher",
 	"APPLICATION_STARTED": "Application started",
