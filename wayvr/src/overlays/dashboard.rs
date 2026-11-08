@@ -677,6 +677,131 @@ impl DashInterface<AppState> for DashInterfaceLive {
     }
 
     #[cfg(feature = "openxr")]
+    fn monado_view_scale_get(&mut self, app: &mut AppState) -> Option<f32> {
+        app.monado_state.as_mut()?.ipc.get_default_view_scale().ok()
+    }
+
+    #[cfg(feature = "openxr")]
+    fn monado_view_scale_set(&mut self, app: &mut AppState, percent: f32) -> Option<()> {
+        app.monado_state
+            .as_mut()?
+            .ipc
+            .set_default_view_scale(percent)
+            .inspect_err(|e| log::warn!("Could not set Monado render scale: {e:?}"))
+            .ok()
+    }
+
+    #[cfg(feature = "openxr")]
+    fn monado_view_size_get(&mut self, app: &mut AppState) -> Option<[u32; 2]> {
+        let monado = &app.monado_state.as_mut()?.ipc;
+        // every client without its own override gets the same size; ask about ourselves first
+        let mut ids = Vec::new();
+        for mut client in monado.clients().ok()? {
+            if client.name().is_ok_and(|name| name == "wayvr") {
+                ids.insert(0, client.id());
+            } else {
+                ids.push(client.id());
+            }
+        }
+        ids.into_iter()
+            .find_map(|id| monado.client_view_size(id).ok())
+            .map(|(w, h)| [w, h])
+    }
+
+    #[cfg(feature = "openxr")]
+    fn monado_frame_divisor_get(&mut self, app: &mut AppState) -> Option<u32> {
+        app.monado_state.as_mut()?.ipc.get_default_frame_divisor().ok()
+    }
+
+    #[cfg(feature = "openxr")]
+    fn monado_frame_divisor_set(&mut self, app: &mut AppState, divisor: u32) -> Option<()> {
+        app.monado_state
+            .as_mut()?
+            .ipc
+            .set_default_frame_divisor(divisor)
+            .inspect_err(|e| log::warn!("Could not set Monado frame divisor: {e:?}"))
+            .ok()
+    }
+
+    #[cfg(feature = "openxr")]
+    fn monado_supersample_filter_get(&mut self, app: &mut AppState) -> Option<bool> {
+        app.monado_state.as_mut()?.ipc.get_supersample_filter().ok()
+    }
+
+    #[cfg(feature = "openxr")]
+    fn monado_supersample_filter_set(&mut self, app: &mut AppState, enabled: bool) -> Option<()> {
+        app.monado_state
+            .as_mut()?
+            .ipc
+            .set_supersample_filter(enabled)
+            .inspect_err(|e| log::warn!("Could not set Monado supersample filter: {e:?}"))
+            .ok()
+    }
+
+    #[cfg(feature = "openxr")]
+    fn monado_dynamic_resolution_get(
+        &mut self,
+        app: &mut AppState,
+    ) -> Option<dash_interface::MonadoDynamicResolution> {
+        let s = app
+            .monado_state
+            .as_mut()?
+            .ipc
+            .get_dynamic_resolution()
+            .ok()?;
+        Some(dash_interface::MonadoDynamicResolution {
+            enabled: s.enabled,
+            target_fps: s.target_fps,
+            min_percent: s.min_percent,
+            max_percent: s.max_percent,
+            lower_after_s: s.lower_after_s,
+            raise_after_s: s.raise_after_s,
+            gpu_target_percent: s.gpu_target_percent,
+        })
+    }
+
+    #[cfg(feature = "openxr")]
+    fn monado_dynamic_resolution_set(
+        &mut self,
+        app: &mut AppState,
+        settings: dash_interface::MonadoDynamicResolution,
+    ) -> Option<()> {
+        app.monado_state
+            .as_mut()?
+            .ipc
+            .set_dynamic_resolution(libmonado::DynamicResolution {
+                enabled: settings.enabled,
+                target_fps: settings.target_fps,
+                min_percent: settings.min_percent,
+                max_percent: settings.max_percent,
+                lower_after_s: settings.lower_after_s,
+                raise_after_s: settings.raise_after_s,
+                gpu_target_percent: settings.gpu_target_percent,
+            })
+            .inspect_err(|e| log::warn!("Could not set Monado dynamic resolution: {e:?}"))
+            .ok()
+    }
+
+    #[cfg(feature = "openxr")]
+    fn monado_dynamic_resolution_state(
+        &mut self,
+        app: &mut AppState,
+    ) -> Option<dash_interface::MonadoDynamicResolutionState> {
+        let s = app
+            .monado_state
+            .as_mut()?
+            .ipc
+            .get_dynamic_resolution_state()
+            .ok()?;
+        Some(dash_interface::MonadoDynamicResolutionState {
+            suspended: s.suspended,
+            state: s.state,
+            fps: s.fps,
+            gpu_load_percent: s.gpu_load_percent,
+        })
+    }
+
+    #[cfg(feature = "openxr")]
     fn monado_metrics_set_enabled(&mut self, app: &mut AppState, enabled: bool) -> bool {
         #[cfg(feature = "feat-monado-metrics")]
         {
@@ -775,6 +900,56 @@ impl DashInterface<AppState> for DashInterfaceLive {
     }
     #[cfg(not(feature = "openxr"))]
     fn monado_brightness_set(&mut self, _: &mut AppState, _: f32) -> Option<()> {
+        None
+    }
+    #[cfg(not(feature = "openxr"))]
+    fn monado_view_scale_get(&mut self, _: &mut AppState) -> Option<f32> {
+        None
+    }
+    #[cfg(not(feature = "openxr"))]
+    fn monado_view_scale_set(&mut self, _: &mut AppState, _: f32) -> Option<()> {
+        None
+    }
+    #[cfg(not(feature = "openxr"))]
+    fn monado_view_size_get(&mut self, _: &mut AppState) -> Option<[u32; 2]> {
+        None
+    }
+    #[cfg(not(feature = "openxr"))]
+    fn monado_frame_divisor_get(&mut self, _: &mut AppState) -> Option<u32> {
+        None
+    }
+    #[cfg(not(feature = "openxr"))]
+    fn monado_frame_divisor_set(&mut self, _: &mut AppState, _: u32) -> Option<()> {
+        None
+    }
+    #[cfg(not(feature = "openxr"))]
+    fn monado_supersample_filter_get(&mut self, _: &mut AppState) -> Option<bool> {
+        None
+    }
+    #[cfg(not(feature = "openxr"))]
+    fn monado_supersample_filter_set(&mut self, _: &mut AppState, _: bool) -> Option<()> {
+        None
+    }
+    #[cfg(not(feature = "openxr"))]
+    fn monado_dynamic_resolution_get(
+        &mut self,
+        _: &mut AppState,
+    ) -> Option<dash_interface::MonadoDynamicResolution> {
+        None
+    }
+    #[cfg(not(feature = "openxr"))]
+    fn monado_dynamic_resolution_set(
+        &mut self,
+        _: &mut AppState,
+        _: dash_interface::MonadoDynamicResolution,
+    ) -> Option<()> {
+        None
+    }
+    #[cfg(not(feature = "openxr"))]
+    fn monado_dynamic_resolution_state(
+        &mut self,
+        _: &mut AppState,
+    ) -> Option<dash_interface::MonadoDynamicResolutionState> {
         None
     }
 

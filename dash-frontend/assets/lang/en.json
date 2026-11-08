@@ -451,5 +451,22 @@
 	"INSTALLED": "Installed",
 	"NOT_INSTALLED": "Not installed",
 	"YES": "Yes",
-	"NO": "No"
+	"NO": "No",
+	"MONADO_RENDER_SCALE": "Render resolution (%)",
+	"MONADO_RENDER_SCALE_HELP": "Resolution apps render at, in percent of the headset's\nrecommended resolution. Applies to running apps and new ones.\nAlso changed by vrctl / the VR Controls panel.",
+	"MONADO_FRAME_DIVISOR": "Frame rate limit (1 = full, 2 = 1/2, 3 = 1/3, 4 = 1/4)",
+	"MONADO_FRAME_DIVISOR_HELP": "Apps render only every Nth headset frame.\nAlso changed by vrctl / the VR Controls panel.",
+	"MONADO_SUPERSAMPLE_FILTER": "Supersample filter",
+	"MONADO_DYNAMIC_RESOLUTION": "Dynamic resolution",
+	"MONADO_DYNAMIC_RESOLUTION_HELP": "Monado raises the render scale while the GPU has room, and lowers\nit when the app is below the target frame rate and the GPU is what\nlimits it. The render scale slider shows the scale in use; a scale\nset there by hand stays until the app struggles with it.",
+	"MONADO_DYNRES_TARGET_FPS": "Target frame rate",
+	"MONADO_DYNRES_TARGET_FPS_HELP": "Never taken to be more than the headset shows\n(refresh rate and frame rate limit).",
+	"MONADO_DYNRES_MIN_SCALE": "Lowest render scale (%)",
+	"MONADO_DYNRES_MAX_SCALE": "Highest render scale (%)",
+	"MONADO_DYNRES_GPU_TARGET": "GPU load to raise up to (%)",
+	"MONADO_DYNRES_GPU_TARGET_HELP": "The render scale is raised until the GPU is this busy.\nIt only comes down when the app drops below the target\nframe rate with the GPU about that busy. 95 and more\nruns the GPU at its limit.",
+	"MONADO_DYNRES_LOWER_AFTER": "Lower after (seconds below the target)",
+	"MONADO_DYNRES_LOWER_AFTER_HELP": "The frame rate has to stay too low for this long\nbefore the render scale is lowered.",
+	"MONADO_DYNRES_RAISE_AFTER": "Raise after (seconds with GPU room)",
+	"MONADO_DYNRES_RAISE_AFTER_HELP": "The GPU has to have room for this long\nbefore the render scale is raised."
 }

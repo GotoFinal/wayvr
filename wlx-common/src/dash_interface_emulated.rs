@@ -61,6 +61,10 @@ pub struct DashInterfaceEmulated {
 	general_config: GeneralConfig,
 	monado_clients: Vec<dash_interface::MonadoClient>,
 	brightness: f32,
+	view_scale: f32,
+	frame_divisor: u32,
+	supersample_filter: bool,
+	dynamic_resolution: dash_interface::MonadoDynamicResolution,
 	debug_frame_id: u64,
 	debug_counter: u64,
 	gfx: Arc<WGfx>,
@@ -125,6 +129,18 @@ impl DashInterfaceEmulated {
 			general_config,
 			monado_clients,
 			brightness: 1.0,
+			view_scale: 100.0,
+			frame_divisor: 1,
+			supersample_filter: true,
+			dynamic_resolution: dash_interface::MonadoDynamicResolution {
+				enabled: false,
+				target_fps: 90.0,
+				min_percent: 50.0,
+				max_percent: 100.0,
+				lower_after_s: 3.0,
+				raise_after_s: 10.0,
+				gpu_target_percent: 85.0,
+			},
 			debug_counter: 0,
 			debug_frame_id: 0,
 			gfx,
@@ -289,6 +305,60 @@ impl DashInterface<()> for DashInterfaceEmulated {
 	fn monado_brightness_set(&mut self, _: &mut (), brightness: f32) -> Option<()> {
 		self.brightness = brightness;
 		Some(())
+	}
+
+	fn monado_view_scale_get(&mut self, _: &mut ()) -> Option<f32> {
+		Some(self.view_scale)
+	}
+
+	fn monado_view_scale_set(&mut self, _: &mut (), percent: f32) -> Option<()> {
+		self.view_scale = percent;
+		Some(())
+	}
+
+	fn monado_view_size_get(&mut self, _: &mut ()) -> Option<[u32; 2]> {
+		let side = (3561.0 * (self.view_scale / 100.0).sqrt()) as u32;
+		Some([side, side])
+	}
+
+	fn monado_frame_divisor_get(&mut self, _: &mut ()) -> Option<u32> {
+		Some(self.frame_divisor)
+	}
+
+	fn monado_frame_divisor_set(&mut self, _: &mut (), divisor: u32) -> Option<()> {
+		self.frame_divisor = divisor;
+		Some(())
+	}
+
+	fn monado_supersample_filter_get(&mut self, _: &mut ()) -> Option<bool> {
+		Some(self.supersample_filter)
+	}
+
+	fn monado_supersample_filter_set(&mut self, _: &mut (), enabled: bool) -> Option<()> {
+		self.supersample_filter = enabled;
+		Some(())
+	}
+
+	fn monado_dynamic_resolution_get(&mut self, _: &mut ()) -> Option<dash_interface::MonadoDynamicResolution> {
+		Some(self.dynamic_resolution)
+	}
+
+	fn monado_dynamic_resolution_set(
+		&mut self,
+		_: &mut (),
+		settings: dash_interface::MonadoDynamicResolution,
+	) -> Option<()> {
+		self.dynamic_resolution = settings;
+		Some(())
+	}
+
+	fn monado_dynamic_resolution_state(&mut self, _: &mut ()) -> Option<dash_interface::MonadoDynamicResolutionState> {
+		Some(dash_interface::MonadoDynamicResolutionState {
+			suspended: false,
+			state: if self.dynamic_resolution.enabled { 5 } else { 0 },
+			fps: 62.0,
+			gpu_load_percent: 97.0,
+		})
 	}
 
 	fn monado_metrics_set_enabled(&mut self, _: &mut (), _enabled: bool) -> bool {

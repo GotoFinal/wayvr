@@ -79,6 +79,38 @@ pub struct HmdStats {
 	pub ipd: f32,
 }
 
+/// The settings of Monado's dynamic resolution: Monado changes the render scale by itself to keep
+/// a frame rate (local Monado dev build, libmonado API 1.15).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MonadoDynamicResolution {
+	pub enabled: bool,
+	/// The frame rate to keep.
+	pub target_fps: f32,
+	/// Lowest and highest render scale in percent of the pixel count.
+	pub min_percent: f32,
+	pub max_percent: f32,
+	/// Seconds the frame rate has to be too low before the scale is lowered.
+	pub lower_after_s: f32,
+	/// Seconds the GPU has to have room before the scale is raised.
+	pub raise_after_s: f32,
+	/// How busy the scale may make the GPU, in percent of the time (50 to 100).
+	pub gpu_target_percent: f32,
+}
+
+/// What Monado's dynamic resolution is doing right now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MonadoDynamicResolutionState {
+	/// Another program told it to leave the render scale alone for now.
+	pub suspended: bool,
+	/// 0 off, 1 suspended, 2 no app renders, 3 settling after a change, 4 steady, 5 GPU bound,
+	/// 6 below the target but not GPU bound, 7 the GPU has room, 8 the GPU's load can not be read.
+	pub state: u32,
+	/// Frame rate of the main app, zero if none renders.
+	pub fps: f32,
+	/// Share of the time the GPU is busy, in percent, as its driver tells it.
+	pub gpu_load_percent: f32,
+}
+
 pub trait DashInterface<T> {
 	fn window_list(&mut self, data: &mut T) -> anyhow::Result<Vec<WvrWindow>>;
 	fn window_set_visible(&mut self, data: &mut T, handle: WvrWindowHandle, visible: bool) -> anyhow::Result<()>;
@@ -96,6 +128,22 @@ pub trait DashInterface<T> {
 	fn monado_client_focus(&mut self, data: &mut T, client_id: i64) -> anyhow::Result<()>;
 	fn monado_brightness_get(&mut self, data: &mut T) -> Option<f32>;
 	fn monado_brightness_set(&mut self, data: &mut T, brightness: f32) -> Option<()>;
+	/// Default client render scale in percent of the recommended pixel count, 10..500 (local
+	/// Monado dev build). None if unsupported.
+	fn monado_view_scale_get(&mut self, data: &mut T) -> Option<f32>;
+	fn monado_view_scale_set(&mut self, data: &mut T, percent: f32) -> Option<()>;
+	/// Size in pixels of one eye view apps currently render at. None if unknown.
+	fn monado_view_size_get(&mut self, data: &mut T) -> Option<[u32; 2]>;
+	/// Default client frame divisor, 1 = full frame rate, 2 = half... None if unsupported.
+	fn monado_frame_divisor_get(&mut self, data: &mut T) -> Option<u32>;
+	fn monado_frame_divisor_set(&mut self, data: &mut T, divisor: u32) -> Option<()>;
+	/// Monado's supersample filter (local Monado dev build). None if unsupported.
+	fn monado_supersample_filter_get(&mut self, data: &mut T) -> Option<bool>;
+	fn monado_supersample_filter_set(&mut self, data: &mut T, enabled: bool) -> Option<()>;
+	/// Monado's dynamic resolution (local Monado dev build). None if unsupported.
+	fn monado_dynamic_resolution_get(&mut self, data: &mut T) -> Option<MonadoDynamicResolution>;
+	fn monado_dynamic_resolution_set(&mut self, data: &mut T, settings: MonadoDynamicResolution) -> Option<()>;
+	fn monado_dynamic_resolution_state(&mut self, data: &mut T) -> Option<MonadoDynamicResolutionState>;
 	fn monado_metrics_set_enabled(&mut self, data: &mut T, enabled: bool) -> bool;
 	fn monado_metrics_dump_session_frames(&mut self, data: &mut T) -> Vec<MonadoDumpSessionFrame>;
 	fn playspace_task(&mut self, data: &mut T, task: DashPlayspaceTask) -> anyhow::Result<()>;

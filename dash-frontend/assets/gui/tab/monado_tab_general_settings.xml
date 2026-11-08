@@ -35,6 +35,43 @@
 
         <label translation="DISPLAY_BRIGHTNESS" />
         <Slider id="slider_brightness" width="300" height="24" min_value="0" max_value="140" />
+
+        <!-- local Monado dev build only; hidden when unsupported -->
+        <div id="render_scale_row" flex_direction="column" gap="8">
+          <label translation="MONADO_RENDER_SCALE" />
+          <div flex_direction="row" gap="8" align_items="center">
+            <Slider id="slider_render_scale" width="300" height="24" min_value="10" max_value="500" step="5" tooltip="MONADO_RENDER_SCALE_HELP" />
+            <!-- per-eye resolution Monado currently has apps render at -->
+            <label id="label_render_res" />
+          </div>
+        </div>
+        <div id="frame_divisor_row" flex_direction="column" gap="8">
+          <label translation="MONADO_FRAME_DIVISOR" />
+          <Slider id="slider_frame_divisor" width="300" height="24" min_value="1" max_value="4" step="1" tooltip="MONADO_FRAME_DIVISOR_HELP" />
+        </div>
+        <div id="supersample_filter_row" flex_direction="column" gap="8">
+          <CheckBox id="checkbox_supersample_filter" translation="MONADO_SUPERSAMPLE_FILTER" />
+        </div>
+        <!-- Monado changes the render scale by itself to keep a frame rate; the slider above then shows the scale in use -->
+        <div id="dynamic_resolution_row" flex_direction="column" gap="8">
+          <div flex_direction="row" gap="8" align_items="center">
+            <CheckBox id="checkbox_dynamic_resolution" translation="MONADO_DYNAMIC_RESOLUTION" tooltip="MONADO_DYNAMIC_RESOLUTION_HELP" />
+            <!-- what it makes of the app right now -->
+            <label id="label_dynres_state" />
+          </div>
+          <label translation="MONADO_DYNRES_TARGET_FPS" />
+          <Slider id="slider_dynres_target_fps" width="300" height="24" min_value="30" max_value="144" step="1" tooltip="MONADO_DYNRES_TARGET_FPS_HELP" />
+          <label translation="MONADO_DYNRES_MIN_SCALE" />
+          <Slider id="slider_dynres_min_scale" width="300" height="24" min_value="10" max_value="200" step="5" />
+          <label translation="MONADO_DYNRES_MAX_SCALE" />
+          <Slider id="slider_dynres_max_scale" width="300" height="24" min_value="50" max_value="500" step="5" />
+          <label translation="MONADO_DYNRES_GPU_TARGET" />
+          <Slider id="slider_dynres_gpu_target" width="300" height="24" min_value="50" max_value="100" step="1" tooltip="MONADO_DYNRES_GPU_TARGET_HELP" />
+          <label translation="MONADO_DYNRES_LOWER_AFTER" />
+          <Slider id="slider_dynres_lower_after" width="300" height="24" min_value="1" max_value="30" step="1" tooltip="MONADO_DYNRES_LOWER_AFTER_HELP" />
+          <label translation="MONADO_DYNRES_RAISE_AFTER" />
+          <Slider id="slider_dynres_raise_after" width="300" height="24" min_value="1" max_value="120" step="1" tooltip="MONADO_DYNRES_RAISE_AFTER_HELP" />
+        </div>
       </GroupBox>
 
       <!-- color keying -->

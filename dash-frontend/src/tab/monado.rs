@@ -1,4 +1,4 @@
-use std::{collections::HashMap, marker::PhantomData, rc::Rc};
+use std::{cell::Cell, collections::HashMap, marker::PhantomData, rc::Rc};
 
 use wgui::{
 	components::{
@@ -10,13 +10,17 @@ use wgui::{
 		tabs::ComponentTabs,
 	},
 	drawing::Color,
-	layout::{Layout, WidgetID},
+	i18n::Translation,
+	layout::{Layout, LayoutTask, WidgetID},
 	parser::{self, Fetchable, ParseDocumentParams, ParserState, TemplateParams},
 	task::Tasks,
+	widget::label::WidgetLabel,
 };
 use wlx_common::{
 	config::GeneralConfig,
-	dash_interface::{self, ConfigChangeKind, MonadoDumpSessionFrame},
+	dash_interface::{
+		self, ConfigChangeKind, MonadoDumpSessionFrame, MonadoDynamicResolution, MonadoDynamicResolutionState,
+	},
 };
 
 use crate::{frontend::Frontend, tab::Tab};
@@ -42,6 +46,10 @@ impl TabNameEnum {
 #[derive(Clone)]
 enum Task {
 	SetBrightness(f32),
+	SetRenderScale(f32),
+	SetFrameDivisor(u32),
+	SetSupersampleFilter(bool),
+	SetDynamicResolution(MonadoDynamicResolution),
 	SetTab(TabNameEnum),
 
 	// `ProcessList` tab
@@ -62,6 +70,7 @@ struct SubtabProcessList {
 }
 
 struct SubtabGeneralSettings {
+	render: RenderControls,
 	_state: ParserState,
 
 	slider_keying_curve: Rc<ComponentSlider>,
@@ -169,6 +178,27 @@ impl<T> Tab<T> for TabMonado<T> {
 					}
 				}
 				Task::SetBrightness(brightness) => self.set_brightness(frontend, data, brightness),
+				Task::SetRenderScale(percent) => {
+					frontend.interface.monado_view_scale_set(data, percent);
+					if let Subtab::GeneralSettings(tab) = &mut self.subtab {
+						tab.render.last_scale = Some(percent);
+					}
+				}
+				Task::SetFrameDivisor(divisor) => {
+					frontend.interface.monado_frame_divisor_set(data, divisor);
+					if let Subtab::GeneralSettings(tab) = &mut self.subtab {
+						tab.render.last_divisor = Some(divisor);
+					}
+				}
+				Task::SetSupersampleFilter(enabled) => {
+					frontend.interface.monado_supersample_filter_set(data, enabled);
+					if let Subtab::GeneralSettings(tab) = &mut self.subtab {
+						tab.render.last_filter = Some(enabled);
+					}
+				}
+				Task::SetDynamicResolution(settings) => {
+					frontend.interface.monado_dynamic_resolution_set(data, settings);
+				}
 				Task::SetTab(tab) => {
 					frontend.layout.remove_children(self.id_content);
 					match tab {
@@ -202,7 +232,14 @@ impl<T> Tab<T> for TabMonado<T> {
 					self.tasks.push(Task::ProcessListRefresh);
 				}
 			}
-			Subtab::GeneralSettings(_) => {}
+			Subtab::GeneralSettings(tab) => {
+				// values can also change from elsewhere (vrctl, the VR Controls panel, monado-ctl), and
+				// Monado may settle on a lower render scale than the slider asked for (GPU memory):
+				// it reports the requested value while a change is in flight, the applied one after
+				if self.ticks.is_multiple_of(60) {
+					tab.render.refresh(frontend, data);
+				}
+			}
 			Subtab::DebugTimings(timings) => {
 				timings.update(&self.tasks, data, frontend)?;
 			}
@@ -301,8 +338,11 @@ impl SubtabGeneralSettings {
 			cs_keying.on_changed(get_color_selector_callback(tasks));
 		}
 
+		let render = RenderControls::new(&state, frontend, data, tasks)?;
+
 		Ok(Self {
 			_state: state,
+			render,
 			slider_keying_curve,
 			slider_keying_despill,
 			slider_keying_hue_range,
@@ -688,5 +728,437 @@ impl<T> TabMonado<T> {
 
 	fn set_brightness(&mut self, frontend: &mut Frontend<T>, data: &mut T, brightness: f32) {
 		frontend.interface.monado_brightness_set(data, brightness);
+	}
+}
+
+/// Render resolution and frame rate limit of the local Monado dev build (libmonado API 1.12).
+/// With dynamic resolution on, the render scale slider follows the scale Monado picked.
+struct RenderControls {
+	slider_scale: Option<Rc<ComponentSlider>>,
+	slider_divisor: Option<Rc<ComponentSlider>>,
+	/// Monado's supersample filter on or off (libmonado API 1.14).
+	checkbox_filter: Option<Rc<ComponentCheckbox>>,
+	/// Last value set from here or seen from Monado; the slider is only moved when Monado differs.
+	last_scale: Option<f32>,
+	last_divisor: Option<u32>,
+	last_filter: Option<bool>,
+	/// Label next to the render scale slider: the per-eye resolution Monado applied.
+	id_label_res: Option<WidgetID>,
+	last_size: Option<[u32; 2]>,
+	/// Set while moving a slider from code, so the change callback doesn't echo it back.
+	suppress: Rc<Cell<bool>>,
+	dynres: Option<DynresControls>,
+}
+
+/// Monado's dynamic resolution (libmonado API 1.15): the switch, its settings and what it is doing.
+/// Monado keeps the settings; the controls show them and follow changes made elsewhere.
+struct DynresControls {
+	checkbox: Rc<ComponentCheckbox>,
+	slider_target_fps: Rc<ComponentSlider>,
+	slider_min_scale: Rc<ComponentSlider>,
+	slider_max_scale: Rc<ComponentSlider>,
+	slider_lower_after: Rc<ComponentSlider>,
+	slider_raise_after: Rc<ComponentSlider>,
+	slider_gpu_target: Rc<ComponentSlider>,
+	/// What the controls show: last set from here or seen from Monado.
+	shown: Rc<Cell<MonadoDynamicResolution>>,
+	id_label_state: Option<WidgetID>,
+	last_state_text: String,
+}
+
+impl DynresControls {
+	fn new<T>(
+		state: &ParserState,
+		frontend: &mut Frontend<T>,
+		tasks: &Tasks<Task>,
+		suppress: &Rc<Cell<bool>>,
+		settings: MonadoDynamicResolution,
+	) -> anyhow::Result<Self> {
+		let shown = Rc::new(Cell::new(settings));
+
+		let checkbox = state.fetch_component_as::<ComponentCheckbox>("checkbox_dynamic_resolution")?;
+		checkbox.on_toggle({
+			let tasks = tasks.clone();
+			let shown = shown.clone();
+			Box::new(move |_common, e| {
+				let mut settings = shown.get();
+				settings.enabled = e.checked;
+				shown.set(settings);
+				tasks.push(Task::SetDynamicResolution(settings));
+				Ok(())
+			})
+		});
+
+		// a slider that changes one of the settings and sends all of them
+		let slider = |id: &str, apply: fn(&mut MonadoDynamicResolution, f32)| -> anyhow::Result<Rc<ComponentSlider>> {
+			let slider = state.fetch_component_as::<ComponentSlider>(id)?;
+			slider.on_value_changed({
+				let tasks = tasks.clone();
+				let shown = shown.clone();
+				let suppress = suppress.clone();
+				Box::new(move |_common, e| {
+					if suppress.get() {
+						return;
+					}
+					let mut settings = shown.get();
+					apply(&mut settings, e.value.round());
+					shown.set(settings);
+					tasks.push(Task::SetDynamicResolution(settings));
+				})
+			});
+			Ok(slider)
+		};
+
+		let this = Self {
+			checkbox,
+			slider_target_fps: slider("slider_dynres_target_fps", |s, v| s.target_fps = v)?,
+			slider_min_scale: slider("slider_dynres_min_scale", |s, v| s.min_percent = v)?,
+			slider_max_scale: slider("slider_dynres_max_scale", |s, v| s.max_percent = v)?,
+			slider_lower_after: slider("slider_dynres_lower_after", |s, v| s.lower_after_s = v)?,
+			slider_raise_after: slider("slider_dynres_raise_after", |s, v| s.raise_after_s = v)?,
+			slider_gpu_target: slider("slider_dynres_gpu_target", |s, v| s.gpu_target_percent = v)?,
+			shown,
+			id_label_state: state.get_widget_id("label_dynres_state").ok(),
+			last_state_text: String::new(),
+		};
+		this.show(frontend, suppress, settings);
+		Ok(this)
+	}
+
+	/// Put the controls where the settings are, without sending anything.
+	fn show<T>(&self, frontend: &mut Frontend<T>, suppress: &Rc<Cell<bool>>, settings: MonadoDynamicResolution) {
+		self.shown.set(settings);
+		let mut common = frontend.layout.common();
+		// Setting it from code does not call the toggle callback.
+		self.checkbox.set_checked(&mut common, settings.enabled);
+		suppress.set(true);
+		for (slider, value) in [
+			(&self.slider_target_fps, settings.target_fps),
+			(&self.slider_min_scale, settings.min_percent),
+			(&self.slider_max_scale, settings.max_percent),
+			(&self.slider_lower_after, settings.lower_after_s),
+			(&self.slider_raise_after, settings.raise_after_s),
+			(&self.slider_gpu_target, settings.gpu_target_percent),
+		] {
+			slider.set_value_primary(&mut common, value);
+		}
+		suppress.set(false);
+	}
+
+	/// Pick up settings changed elsewhere (monado-ctl), or brought into range by Monado, and what
+	/// dynamic resolution is doing.
+	fn refresh<T>(&mut self, frontend: &mut Frontend<T>, data: &mut T, suppress: &Rc<Cell<bool>>) {
+		if let Some(settings) = frontend.interface.monado_dynamic_resolution_get(data)
+			&& settings != self.shown.get()
+		{
+			self.show(frontend, suppress, settings);
+		}
+
+		let Some(id) = self.id_label_state else {
+			return;
+		};
+		let text = frontend
+			.interface
+			.monado_dynamic_resolution_state(data)
+			.map_or_else(String::new, |state| dynres_state_text(&state));
+		if text == self.last_state_text {
+			return;
+		}
+		let mut common = frontend.layout.common();
+		if let Ok(mut label) = common.state.widgets.cast_as::<WidgetLabel>(id) {
+			label.set_text(&mut common, Translation::from_raw_text(text.as_str()));
+		}
+		self.last_state_text = text;
+	}
+}
+
+/// What Monado's dynamic resolution is doing, for the label next to its checkbox.
+fn dynres_state_text(state: &MonadoDynamicResolutionState) -> String {
+	let what = match state.state {
+		0 => return String::new(),
+		1 => return "Suspended by another program".into(),
+		2 => return "No app is rendering".into(),
+		3 => return "Settling after a change".into(),
+		4 => "Steady",
+		5 => "GPU bound",
+		6 => "Below target, not GPU bound",
+		7 => "GPU has room",
+		8 => return "Does nothing: the GPU's load can not be read".into(),
+		_ => return String::new(),
+	};
+	format!("{what}: {:.0} fps, GPU {:.0}% busy", state.fps, state.gpu_load_percent)
+}
+
+impl RenderControls {
+	fn new<T>(
+		state: &ParserState,
+		frontend: &mut Frontend<T>,
+		data: &mut T,
+		tasks: &Tasks<Task>,
+	) -> anyhow::Result<Self> {
+		let suppress = Rc::new(Cell::new(false));
+		let scale = frontend.interface.monado_view_scale_get(data);
+		let divisor = frontend.interface.monado_frame_divisor_get(data);
+
+		let slider_scale = match scale {
+			Some(percent) => {
+				let slider = state.fetch_component_as::<ComponentSlider>("slider_render_scale")?;
+				slider.set_value_primary(&mut frontend.layout.common(), percent);
+				slider.on_value_changed({
+					let tasks = tasks.clone();
+					let suppress = suppress.clone();
+					Box::new(move |_common, e| {
+						if !suppress.get() {
+							tasks.push(Task::SetRenderScale(e.value));
+						}
+					})
+				});
+				Some(slider)
+			}
+			None => {
+				let row = state.get_widget_id("render_scale_row")?;
+				frontend.layout.tasks.push(LayoutTask::SetWidgetVisible(row, false));
+				None
+			}
+		};
+
+		let slider_divisor = match divisor {
+			Some(divisor) => {
+				let slider = state.fetch_component_as::<ComponentSlider>("slider_frame_divisor")?;
+				slider.set_value_primary(&mut frontend.layout.common(), divisor as f32);
+				slider.on_value_changed({
+					let tasks = tasks.clone();
+					let suppress = suppress.clone();
+					Box::new(move |_common, e| {
+						if !suppress.get() {
+							tasks.push(Task::SetFrameDivisor(e.value.round().clamp(1.0, 4.0) as u32));
+						}
+					})
+				});
+				Some(slider)
+			}
+			None => {
+				let row = state.get_widget_id("frame_divisor_row")?;
+				frontend.layout.tasks.push(LayoutTask::SetWidgetVisible(row, false));
+				None
+			}
+		};
+
+		let filter = frontend.interface.monado_supersample_filter_get(data);
+		let checkbox_filter = match filter {
+			Some(enabled) => {
+				let checkbox = state.fetch_component_as::<ComponentCheckbox>("checkbox_supersample_filter")?;
+				checkbox.set_checked(&mut frontend.layout.common(), enabled);
+				checkbox.on_toggle({
+					let tasks = tasks.clone();
+					Box::new(move |_common, e| {
+						tasks.push(Task::SetSupersampleFilter(e.checked));
+						Ok(())
+					})
+				});
+				Some(checkbox)
+			}
+			None => {
+				let row = state.get_widget_id("supersample_filter_row")?;
+				frontend.layout.tasks.push(LayoutTask::SetWidgetVisible(row, false));
+				None
+			}
+		};
+
+		let id_label_res = match slider_scale {
+			Some(_) => state.get_widget_id("label_render_res").ok(),
+			None => None,
+		};
+
+		let dynres = match frontend.interface.monado_dynamic_resolution_get(data) {
+			Some(settings) => Some(DynresControls::new(state, frontend, tasks, &suppress, settings)?),
+			None => {
+				let row = state.get_widget_id("dynamic_resolution_row")?;
+				frontend.layout.tasks.push(LayoutTask::SetWidgetVisible(row, false));
+				None
+			}
+		};
+
+		let mut this = Self {
+			slider_scale,
+			slider_divisor,
+			checkbox_filter,
+			last_scale: scale,
+			last_divisor: divisor,
+			last_filter: filter,
+			id_label_res,
+			last_size: None,
+			suppress,
+			dynres,
+		};
+		this.refresh_size_label(frontend, data);
+		if let Some(dynres) = &mut this.dynres {
+			dynres.refresh(frontend, data, &this.suppress);
+		}
+		Ok(this)
+	}
+
+	/// Show the per-eye resolution apps currently render at next to the render scale slider.
+	fn refresh_size_label<T>(&mut self, frontend: &mut Frontend<T>, data: &mut T) {
+		let Some(id) = self.id_label_res else {
+			return;
+		};
+		let size = frontend.interface.monado_view_size_get(data);
+		if size == self.last_size {
+			return;
+		}
+		self.last_size = size;
+		let text = size.map_or_else(String::new, |[w, h]| format!("{w} x {h}"));
+		let mut common = frontend.layout.common();
+		if let Ok(mut label) = common.state.widgets.cast_as::<WidgetLabel>(id) {
+			label.set_text(&mut common, Translation::from_raw_text(text));
+		}
+	}
+
+	/// Pick up changes made outside the dashboard, and a render scale Monado lowered after a set.
+	fn refresh<T>(&mut self, frontend: &mut Frontend<T>, data: &mut T) {
+		if let Some(slider) = &self.slider_scale
+			&& let Some(percent) = frontend.interface.monado_view_scale_get(data)
+			&& self.last_scale.is_none_or(|last| (last - percent).abs() > 0.01)
+		{
+			self.last_scale = Some(percent);
+			self.suppress.set(true);
+			slider.set_value_primary(&mut frontend.layout.common(), percent);
+			self.suppress.set(false);
+		}
+		if let Some(slider) = &self.slider_divisor
+			&& let Some(divisor) = frontend.interface.monado_frame_divisor_get(data)
+			&& self.last_divisor != Some(divisor)
+		{
+			self.last_divisor = Some(divisor);
+			self.suppress.set(true);
+			slider.set_value_primary(&mut frontend.layout.common(), divisor as f32);
+			self.suppress.set(false);
+		}
+		// Setting it from code does not call the toggle callback.
+		if let Some(checkbox) = &self.checkbox_filter
+			&& let Some(enabled) = frontend.interface.monado_supersample_filter_get(data)
+			&& self.last_filter != Some(enabled)
+		{
+			self.last_filter = Some(enabled);
+			checkbox.set_checked(&mut frontend.layout.common(), enabled);
+		}
+		self.refresh_size_label(frontend, data);
+		if let Some(dynres) = &mut self.dynres {
+			dynres.refresh(frontend, data, &self.suppress);
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::frontend::InitParams;
+	use wgui::{
+		gfx::{WGfx, WGfxCreateInfo},
+		i18n::Locale,
+		theme::WguiTheme,
+	};
+	use wlx_common::{dash_interface_emulated::DashInterfaceEmulated, locale::WayVRLangProvider};
+
+	/// The dynamic resolution controls of the general settings: built from the layout, they show
+	/// Monado's settings, send what is changed here and follow what is changed elsewhere.
+	#[test]
+	fn dynamic_resolution_controls_show_set_and_follow() -> anyhow::Result<()> {
+		let gfx = match WGfx::new(&WGfxCreateInfo::default()) {
+			Ok(gfx) => gfx,
+			Err(e) => {
+				eprintln!("skipped, no Vulkan device for the emulated dashboard interface: {e:?}");
+				return Ok(());
+			}
+		};
+		let lang_provider = WayVRLangProvider::default();
+		let locale = Locale::from_env(&lang_provider);
+		let mut frontend = Frontend::<()>::new(InitParams {
+			interface: Box::new(DashInterfaceEmulated::new(gfx, &locale)),
+			show_welcome: false,
+			has_monado: true,
+			lang_provider: &lang_provider,
+			theme: Rc::new(WguiTheme::default()),
+			color_palette: "Default",
+			executor: wlx_common::async_executor::create_local(),
+		})?;
+		let data = &mut ();
+
+		let parent = frontend.layout.content_root_widget;
+		let mut tab = TabMonado::<()>::new(&mut frontend, parent)?;
+		tab.tasks.push(Task::SetTab(TabNameEnum::GeneralSettings));
+		tab.update(&mut frontend, 0, data)?;
+
+		type Controls = (
+			Rc<ComponentCheckbox>,
+			Rc<ComponentSlider>,
+			Rc<ComponentSlider>,
+			Rc<ComponentSlider>,
+		);
+		let controls = |tab: &TabMonado<()>| -> Controls {
+			let Subtab::GeneralSettings(settings) = &tab.subtab else {
+				panic!("the general settings were not made");
+			};
+			let dynres = settings.render.dynres.as_ref().expect("no dynamic resolution controls");
+			(
+				dynres.checkbox.clone(),
+				dynres.slider_target_fps.clone(),
+				dynres.slider_min_scale.clone(),
+				dynres.slider_gpu_target.clone(),
+			)
+		};
+		let (checkbox, slider_target_fps, slider_min_scale, slider_gpu_target) = controls(&tab);
+
+		// they show what Monado has
+		let at_start = frontend.interface.monado_dynamic_resolution_get(data).unwrap();
+		assert!(!at_start.enabled);
+		assert!(!checkbox.get_checked());
+		assert_eq!(slider_target_fps.get_value_primary(), at_start.target_fps);
+		assert_eq!(slider_min_scale.get_value_primary(), at_start.min_percent);
+		assert_eq!(slider_gpu_target.get_value_primary(), at_start.gpu_target_percent);
+
+		// a slider moved here sets that one value in Monado and leaves the others
+		slider_target_fps.set_value_primary(&mut frontend.layout.common(), 60.0);
+		tab.update(&mut frontend, 0, data)?;
+		let set = frontend.interface.monado_dynamic_resolution_get(data).unwrap();
+		assert_eq!(set.target_fps, 60.0);
+		assert_eq!(
+			MonadoDynamicResolution {
+				target_fps: at_start.target_fps,
+				..set
+			},
+			at_start
+		);
+
+		// a change made elsewhere moves the controls, and is not sent back as a change of ours
+		let elsewhere = MonadoDynamicResolution {
+			enabled: true,
+			target_fps: 72.0,
+			min_percent: 80.0,
+			gpu_target_percent: 95.0,
+			..set
+		};
+		frontend.interface.monado_dynamic_resolution_set(data, elsewhere);
+		for _ in 0..61 {
+			tab.update(&mut frontend, 0, data)?;
+		}
+		assert!(checkbox.get_checked());
+		assert_eq!(slider_target_fps.get_value_primary(), 72.0);
+		assert_eq!(slider_min_scale.get_value_primary(), 80.0);
+		assert_eq!(slider_gpu_target.get_value_primary(), 95.0);
+		assert_eq!(
+			frontend.interface.monado_dynamic_resolution_get(data).unwrap(),
+			elsewhere
+		);
+
+		// and what dynamic resolution is doing is said next to the checkbox
+		let Subtab::GeneralSettings(settings) = &tab.subtab else {
+			unreachable!();
+		};
+		let text = &settings.render.dynres.as_ref().unwrap().last_state_text;
+		assert!(text.starts_with("GPU bound"), "state text: {text:?}");
+
+		Ok(())
 	}
 }

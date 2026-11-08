@@ -71,3 +71,7 @@ incremental = true
 [profile.release-with-debug]
 inherits = "release"
 debug = true
+
+# Local Monado dev build: libmonado API 1.12 adds default render scale / frame divisor.
+[patch."https://github.com/wayvr-org/libmonado-rs.git"]
+libmonado = { path = "vendor/libmonado-rs" }
