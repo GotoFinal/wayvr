@@ -58,6 +58,7 @@ pub(super) fn create_keyboard_panel(
     keymap: Option<&XkbKeymap>,
     state: KeyboardState,
     layout: &layout::Layout,
+    altgr_view: bool,
 ) -> anyhow::Result<GuiPanel<KeyboardState>> {
     let mut params = NewGuiPanelParams::default();
     params
@@ -92,20 +93,33 @@ pub(super) fn create_keyboard_panel(
             },
         )?;
 
+        // fork: optional per-row height (e.g. a shorter F-key row), in key units
+        let row_height = layout
+            .row_heights
+            .get(row)
+            .copied()
+            .filter(|h| *h > 0.0)
+            .unwrap_or(1.0);
+
         for col in 0..layout.key_sizes[row].len() {
             let my_size_f32 = layout.key_sizes[row][col];
 
             let key_width = PIXELS_PER_UNIT * my_size_f32;
-            let key_height = PIXELS_PER_UNIT;
+            let key_height = PIXELS_PER_UNIT * row_height;
 
             let taffy_size = taffy::Size {
                 width: length(key_width),
-                height: length(PIXELS_PER_UNIT),
+                height: length(key_height),
             };
 
-            let Some(key) =
-                layout.get_key_data(keymap, has_altgr, col, row, &keymap_switch_layouts)
-            else {
+            let Some(key) = layout.get_key_data(
+                keymap,
+                has_altgr,
+                altgr_view,
+                col,
+                row,
+                &keymap_switch_layouts,
+            ) else {
                 let _ = panel.layout.add_child(
                     div.id,
                     WidgetDiv::create(),

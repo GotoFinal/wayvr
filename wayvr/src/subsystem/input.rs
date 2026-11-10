@@ -80,14 +80,15 @@ impl HidWrapper {
     }
 
     pub fn keymap_changed(&mut self, wvr_server: Option<&mut WvrServerState>, keymap: &XkbKeymap) {
+        // both: WayVR's own compositor and the desktop-side virtual keyboard (wl_virtual needs it;
+        // uinput ignores it, the desktop applies its own layout to the key codes)
         if let Some(wvr_server) = wvr_server {
             let _ = wvr_server
                 .set_keymap(&keymap.inner)
                 .inspect_err(|e| log::error!("Could not set WayVR keymap: {e:?}"));
-        } else {
-            self.keymap = Some(keymap.clone());
-            self.inner.set_keymap(keymap);
         }
+        self.keymap = Some(keymap.clone());
+        self.inner.set_keymap(keymap);
 
         log::info!(
             "Keymap changed: {}",

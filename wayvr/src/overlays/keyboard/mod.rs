@@ -69,6 +69,7 @@ fn default_keyboard_state(app: &AppState, keymap_switch_layouts: Vec<Arc<str>>) 
         keymap_switch_layouts,
         keymap_switch_index: 0,
         keymap_switch_pending: false,
+        layout_toggle_pending: false,
     }
 }
 
@@ -123,10 +124,19 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         layout_panels: SlotMap::default(),
         layout_ids: HashMap::default(),
         active_layout: KeyboardPanelKey::default(),
+        current_keymap: None,
+        alt_grid: false,
+        altgr_view: false,
         default_state,
         wlx_layout: layout,
         wayland: app.feats.desktop_backend.is_wayland(),
         re_fcitx: Regex::new(r"^keyboard-([^-]+)(?:-([^-]+))?$").unwrap(),
+        forced_keymap: app
+            .session
+            .config
+            .default_keymap
+            .clone()
+            .filter(|s| !s.trim().is_empty()),
     };
 
     backend.active_layout = backend.add_new_keymap(maybe_keymap.as_ref(), app)?;
@@ -168,12 +178,21 @@ new_key_type! {
 
 struct KeyboardBackend {
     layout_panels: SlotMap<KeyboardPanelKey, GuiPanel<KeyboardState>>,
-    layout_ids: HashMap<String, KeyboardPanelKey>,
+    /// (keymap name, alt grid, AltGr view) → panel
+    layout_ids: HashMap<(String, bool, bool), KeyboardPanelKey>,
     active_layout: KeyboardPanelKey,
+    /// keymap of the active panel (to build other views of it lazily)
+    current_keymap: Option<XkbKeymap>,
+    /// showing the alt grid (LAYOUT_TOGGLE)
+    alt_grid: bool,
+    /// showing the AltGr view (`altgr_labels: held` and AltGr down)
+    altgr_view: bool,
     default_state: KeyboardState,
     wlx_layout: layout::Layout,
     wayland: bool,
     re_fcitx: Regex,
+    /// `default_keymap` config: fixed layout instead of following the desktop
+    forced_keymap: Option<String>,
 }
 
 impl KeyboardBackend {
@@ -182,16 +201,62 @@ impl KeyboardBackend {
         keymap: Option<&XkbKeymap>,
         app: &mut AppState,
     ) -> anyhow::Result<KeyboardPanelKey> {
+        self.current_keymap = keymap.cloned();
+        self.add_view(keymap, self.alt_grid, self.altgr_view, app)
+    }
+
+    /// Build the panel for one (keymap, grid, AltGr view) combination.
+    fn add_view(
+        &mut self,
+        keymap: Option<&XkbKeymap>,
+        alt_grid: bool,
+        altgr_view: bool,
+        app: &mut AppState,
+    ) -> anyhow::Result<KeyboardPanelKey> {
+        let layout = if alt_grid {
+            self.wlx_layout.alt().unwrap_or_else(|| self.wlx_layout.clone())
+        } else {
+            self.wlx_layout.clone()
+        };
         let panel =
-            create_keyboard_panel(app, keymap, self.default_state.take(), &self.wlx_layout)?;
+            create_keyboard_panel(app, keymap, self.default_state.take(), &layout, altgr_view)?;
 
         let id = self.layout_panels.insert(panel);
         if let Some(layout_name) = keymap.and_then(|k| k.get_name()) {
-            self.layout_ids.insert(layout_name.into(), id);
+            self.layout_ids
+                .insert((layout_name.into(), alt_grid, altgr_view), id);
         } else {
             log::error!("XKB keymap without a layout!");
         }
         Ok(id)
+    }
+
+    /// Switch to the view (grid / AltGr) the keyboard state asks for. Returns whether it changed.
+    fn update_view(&mut self, app: &mut AppState) -> anyhow::Result<bool> {
+        let state = &mut self.panel().state;
+        let toggle = std::mem::take(&mut state.layout_toggle_pending);
+        let altgr_down = state.modifiers & ALTGR != 0;
+
+        let want_alt_grid = self.alt_grid ^ (toggle && self.wlx_layout.alt_layout.is_some());
+        let want_altgr = altgr_down && self.wlx_layout.altgr_labels == layout::AltGrLabels::Held;
+        if want_alt_grid == self.alt_grid && want_altgr == self.altgr_view {
+            return Ok(false);
+        }
+        self.alt_grid = want_alt_grid;
+        self.altgr_view = want_altgr;
+
+        let keymap = self.current_keymap.clone();
+        let name = keymap.as_ref().and_then(|k| k.get_name()).unwrap_or_default().to_string();
+        let new_key = match self.layout_ids.get(&(name, want_alt_grid, want_altgr)) {
+            Some(k) => *k,
+            None => self.add_view(keymap.as_ref(), want_alt_grid, want_altgr, app)?,
+        };
+        self.internal_switch_keymap(new_key);
+        let panel = self.panel();
+        if !panel.initialized {
+            panel.init(app)?;
+        }
+        Ok(true)
     }
 
     fn switch_keymap(&mut self, keymap: &XkbKeymap, app: &mut AppState) -> anyhow::Result<bool> {
@@ -204,7 +269,9 @@ impl KeyboardBackend {
             return Ok(false);
         };
 
-        if let Some(new_key) = self.layout_ids.get(layout_name) {
+        let view_key = (layout_name.to_string(), self.alt_grid, self.altgr_view);
+        self.current_keymap = Some(keymap.clone());
+        if let Some(new_key) = self.layout_ids.get(&view_key) {
             if self.active_layout.eq(new_key) {
                 return Ok(false);
             }
@@ -237,6 +304,11 @@ impl KeyboardBackend {
     }
 
     fn get_effective_keymap(&mut self, app: &AppState) -> anyhow::Result<XkbKeymap> {
+        if let Some(name) = self.forced_keymap.as_deref() {
+            return XkbKeymap::from_name(name.trim(), &self.wlx_layout.model)
+                .with_context(|| format!("invalid default_keymap '{name}'"));
+        }
+
         fn get_system_keymap(wayland: bool) -> anyhow::Result<XkbKeymap> {
             if wayland {
                 get_keymap_wl()
@@ -282,6 +354,18 @@ impl KeyboardBackend {
     }
 
     fn get_initial_keymap(app: &AppState, model: &str) -> anyhow::Result<XkbKeymap> {
+        if let Some(name) = app
+            .session
+            .config
+            .default_keymap
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            log::info!("Using default_keymap '{name}'");
+            return XkbKeymap::from_name(name.trim(), model)
+                .with_context(|| format!("invalid default_keymap '{name}'"));
+        }
+
         fn get_system_keymap(wayland: bool) -> anyhow::Result<XkbKeymap> {
             if wayland {
                 get_keymap_wl()
@@ -333,7 +417,12 @@ impl KeyboardBackend {
         };
         let state = shell.state.take();
 
-        match create_keyboard_panel(app, None, state, &self.wlx_layout) {
+        let layout = if self.alt_grid {
+            self.wlx_layout.alt().unwrap_or_else(|| self.wlx_layout.clone())
+        } else {
+            self.wlx_layout.clone()
+        };
+        match create_keyboard_panel(app, None, state, &layout, self.altgr_view) {
             Ok(panel) => {
                 self.active_layout = self.layout_panels.insert(panel);
                 Ok(())
@@ -430,6 +519,17 @@ impl OverlayBackend for KeyboardBackend {
             }
         }
 
+        if self
+            .update_view(app)
+            .inspect_err(|e| log::warn!("keyboard view switch: {e:?}"))
+            .unwrap_or(false)
+        {
+            return Ok(match self.panel().should_render(app)? {
+                ShouldRender::Should | ShouldRender::Can => ShouldRender::Should,
+                ShouldRender::Unable => ShouldRender::Unable,
+            });
+        }
+
         self.panel().should_render(app)
     }
     fn render(&mut self, app: &mut AppState, rdr: &mut RenderResources) -> anyhow::Result<()> {
@@ -497,6 +597,8 @@ struct KeyboardState {
     keymap_switch_layouts: Vec<Arc<str>>,
     keymap_switch_index: usize,
     keymap_switch_pending: bool,
+    /// a LAYOUT_TOGGLE key was pressed: switch between the main and the alt grid
+    layout_toggle_pending: bool,
 }
 
 macro_rules! take_and_leave_default {
@@ -519,6 +621,7 @@ impl KeyboardState {
             keymap_switch_layouts: std::mem::take(&mut self.keymap_switch_layouts),
             keymap_switch_index: self.keymap_switch_index,
             keymap_switch_pending: false,
+            layout_toggle_pending: false,
         }
     }
 }
@@ -568,6 +671,8 @@ enum KeyButtonData {
     KeymapSwitch {
         layouts: Vec<Arc<str>>,
     },
+    /// switch between the main and the alt key grid
+    LayoutToggle,
 }
 
 fn handle_press(
@@ -631,6 +736,10 @@ fn handle_press(
             }
             keyboard.keymap_switch_index = (keyboard.keymap_switch_index + 1) % layouts.len();
             keyboard.keymap_switch_pending = true;
+            play_key_click(app);
+        }
+        KeyButtonData::LayoutToggle => {
+            keyboard.layout_toggle_pending = true;
             play_key_click(app);
         }
     }

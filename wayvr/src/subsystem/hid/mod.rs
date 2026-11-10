@@ -394,15 +394,19 @@ impl XkbKeymap {
         &self.layout_code
     }
 
+    /// Text `key` produces with the modifiers in `modifier` held (any combination, e.g. SHIFT | ALTGR).
     pub fn label_for_key(&self, key: VirtualKey, modifier: KeyModifier) -> String {
         let mut state = xkb::State::new(&self.inner);
-        if modifier > 0
-            && let Some(mod_key) = MODS_TO_KEYS.get(modifier)
-        {
-            state.update_key(
-                xkb::Keycode::from(mod_key[0] as u32),
-                xkb::KeyDirection::Down,
-            );
+        for bit in 0..8 {
+            let m = modifier & (1 << bit);
+            if m != 0
+                && let Some(mod_key) = MODS_TO_KEYS.get(m)
+            {
+                state.update_key(
+                    xkb::Keycode::from(mod_key[0] as u32),
+                    xkb::KeyDirection::Down,
+                );
+            }
         }
         state.key_get_utf8(xkb::Keycode::from(key as u32))
     }

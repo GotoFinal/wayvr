@@ -401,6 +401,10 @@ pub struct GeneralConfig {
 	#[serde(default = "def_point3")]
 	pub ui_gradient_intensity: f32,
 
+	/// Fixed xkb layout for the on-screen keyboard labels and WayVR's own compositor, as
+	/// `layout` or `layout(variant)` (e.g. `pl`, `de(nodeadkeys)`). Unset = follow the desktop.
+	/// Desktop windows always get the desktop's own layout (keys are sent as key codes).
+	#[serde(default)]
 	pub default_keymap: Option<String>,
 
 	#[serde(default)]

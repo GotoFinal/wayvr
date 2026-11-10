@@ -21,8 +21,14 @@ pub struct Layout {
     pub(super) row_size: f32,
     pub(super) key_sizes: Vec<Vec<f32>>,
     pub(super) main_layout: Vec<Vec<Option<String>>>,
+    /// Height of each row in key units (default 1); missing rows are 1.
+    #[serde(default)]
+    pub(super) row_heights: Vec<f32>,
+    #[serde(default)]
     pub(super) exec_commands: HashMap<String, Vec<String>>,
+    #[serde(default)]
     pub(super) macros: HashMap<String, Vec<String>>,
+    #[serde(default)]
     pub(super) labels: HashMap<String, Vec<String>>,
     pub(super) auto_labels: Option<bool>,
     #[serde(default = "default_model")]
@@ -33,6 +39,15 @@ pub struct Layout {
     pub(super) non_modifiers: Vec<String>,
     #[serde(skip, default)]
     non_modifier_keys: HashSet<VirtualKey>,
+    /// Second key grid, switched to and from with any key named `LAYOUT_TOGGLE*`.
+    #[serde(default)]
+    pub(super) alt_layout: Option<LayoutGrid>,
+    /// When AltGr characters are shown on the keys.
+    #[serde(default)]
+    pub(super) altgr_labels: AltGrLabels,
+    /// Only these characters are shown as AltGr labels (None = all the keymap has).
+    #[serde(default)]
+    pub(super) altgr_label_chars: Option<String>,
 }
 
 fn default_model() -> String {
@@ -43,6 +58,28 @@ fn default_native_layout() -> String {
     "us".into()
 }
 
+/// A key grid: same meaning as the top-level `row_size`, `key_sizes`, `main_layout`.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct LayoutGrid {
+    pub(super) row_size: f32,
+    pub(super) key_sizes: Vec<Vec<f32>>,
+    pub(super) main_layout: Vec<Vec<Option<String>>>,
+    #[serde(default)]
+    pub(super) row_heights: Vec<f32>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AltGrLabels {
+    /// Next to the normal/Shift characters on every key (upstream behaviour).
+    #[default]
+    Always,
+    /// Only while AltGr is held: the keyboard switches to an AltGr view.
+    Held,
+    /// Never.
+    Never,
+}
+
 impl Layout {
     pub(super) fn load(model: KeyboardModel) -> anyhow::Result<Self> {
         let yaml = model
@@ -51,7 +88,31 @@ impl Layout {
         let mut layout: Self =
             serde_yaml::from_str(&yaml).context("keyboard.yaml: Not a valid yaml")?;
         layout.post_load()?;
+        if let Some(mut alt) = layout.alt() {
+            alt.post_load()?;
+        }
         Ok(layout)
+    }
+
+    /// This layout with the `alt_layout` grid as its keys, if there is one.
+    pub(super) fn alt(&self) -> Option<Self> {
+        let grid = self.alt_layout.as_ref()?;
+        Some(Self {
+            row_size: grid.row_size,
+            key_sizes: grid.key_sizes.clone(),
+            main_layout: grid.main_layout.clone(),
+            row_heights: grid.row_heights.clone(),
+            alt_layout: None,
+            ..self.clone()
+        })
+    }
+
+    /// AltGr label filtered by `altgr_label_chars` ("" if hidden).
+    fn altgr_filtered(&self, s: String) -> String {
+        match self.altgr_label_chars.as_deref() {
+            Some(allowed) if !s.chars().all(|c| allowed.contains(c)) => String::new(),
+            _ => s,
+        }
     }
 
     fn post_load(&mut self) -> anyhow::Result<()> {
@@ -104,10 +165,12 @@ impl Layout {
         Ok(())
     }
 
+    /// `altgr_view`: build the AltGr view (keys show their AltGr characters), see [`AltGrLabels::Held`].
     pub(super) fn get_key_data(
         &self,
         keymap: Option<&XkbKeymap>,
         has_altgr: bool,
+        altgr_view: bool,
         col: usize,
         row: usize,
         keyboard_layouts: &[Arc<str>],
@@ -116,6 +179,15 @@ impl Layout {
         let mut label = Vec::with_capacity(3);
         let mut cap_type = KeyCapType::Letter;
         let button_state: KeyButtonData;
+        let has_altgr = has_altgr && self.altgr_labels == AltGrLabels::Always;
+
+        if key.starts_with("LAYOUT_TOGGLE") {
+            return Some(KeyData {
+                label: self.label_for_key(key),
+                button_state: KeyButtonData::LayoutToggle,
+                cap_type: KeyCapType::Other,
+            });
+        }
 
         if key == "KEYMAP_CYCLE" {
             button_state = KeyButtonData::KeymapSwitch {
@@ -134,23 +206,42 @@ impl Layout {
         if let Ok(vk) = VirtualKey::from_str(key) {
             if let Some(keymap) = keymap.as_ref() {
                 match get_key_type(vk) {
+                    KeyType::Symbol if altgr_view => {
+                        // AltGr view: only the (allowed) AltGr characters
+                        let a = self.altgr_filtered(self.keymap_label(keymap, key, vk, ALTGR));
+                        let a_shift = self.altgr_filtered(keymap.label_for_key(vk, ALTGR | SHIFT));
+                        if a.chars().next().is_some_and(char::is_alphabetic) {
+                            cap_type = KeyCapType::Letter;
+                            label.push(a_shift);
+                        } else {
+                            cap_type = KeyCapType::Symbol;
+                            label.push(a);
+                            label.push(if a_shift == label.last().cloned().unwrap_or_default() {
+                                String::new()
+                            } else {
+                                a_shift
+                            });
+                        }
+                    }
                     KeyType::Symbol => {
                         let label0 = self.keymap_label(keymap, key, vk, 0);
                         let label1 = self.keymap_label(keymap, key, vk, SHIFT);
 
                         if label0.chars().next().is_some_and(char::is_alphabetic) {
                             label.push(label1);
-                            if has_altgr {
+                            let altgr = self.altgr_filtered(self.keymap_label(keymap, key, vk, ALTGR));
+                            if has_altgr && !altgr.is_empty() {
                                 cap_type = KeyCapType::LetterAltGr;
-                                label.push(self.keymap_label(keymap, key, vk, ALTGR));
+                                label.push(altgr);
                             } else {
                                 cap_type = KeyCapType::Letter;
                             }
                         } else {
                             label.push(label0);
                             label.push(label1);
-                            if has_altgr {
-                                label.push(self.keymap_label(keymap, key, vk, ALTGR));
+                            let altgr = self.altgr_filtered(self.keymap_label(keymap, key, vk, ALTGR));
+                            if has_altgr && !altgr.is_empty() {
+                                label.push(altgr);
                                 cap_type = KeyCapType::SymbolAltGr;
                             } else {
                                 cap_type = KeyCapType::Symbol;
