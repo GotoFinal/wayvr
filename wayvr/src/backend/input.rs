@@ -410,6 +410,7 @@ pub struct PointerState {
     pub toggle_dashboard: bool,
     pub space_drag: bool,
     pub space_rotate: bool,
+    pub space_rotate_free: bool,
     pub space_reset: bool,
     pub click_modifier_right: bool,
     pub click_modifier_middle: bool,

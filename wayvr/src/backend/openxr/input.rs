@@ -1,23 +1,13 @@
-use std::{
-    collections::HashMap,
-    mem::transmute,
-    time::{Duration, Instant},
-};
+use std::mem::transmute;
 
-use glam::{Affine3A, FloatExt, Quat, Vec3, bool};
+use glam::{Affine3A, FloatExt, Quat, Vec3};
 use libmonado::{self as mnd, DeviceLogic};
-use openxr::{self as xr, Quaternionf, Vector2f, Vector3f};
+use openxr::{self as xr, Quaternionf, Vector3f};
 use wlx_common::{
     config::HandsfreePointer,
-    openxr_actions::{
-        OneOrMany, OpenXrInputAction, OpenXrInputChordMember, OpenXrInputProfile,
-        load_xr_input_profiles,
-    },
-    openxr_bindings_schema::DEFAULT_BUTTON_THRESHOLDS,
+    openxr_actions::{OneOrMany, XrBindingHand, load_xr_input_profiles},
 };
 
-use super::{XrState, helpers::posef_to_transform};
-use crate::backend::input::HeadInput;
 use crate::{
     backend::input::{
         Haptics, InputState, Pointer, PointerState, TrackedDevice, TrackedDeviceRole,
@@ -25,18 +15,13 @@ use crate::{
     state::{AppSession, AppState},
 };
 
-static CLICK_TIMES: [Duration; 3] = [
-    Duration::ZERO,
-    Duration::from_millis(500),
-    Duration::from_millis(750),
-];
+use super::{XrState, bindings::BindingEngine, helpers::posef_to_transform};
 
 pub(super) struct OpenXrInputSource {
     action_set: xr::ActionSet,
-    physical_inputs: Vec<PhysicalInput>,
     pointers: [OpenXrPointer; 2],
     handsfree_pointer: OpenXrPointer,
-    head: OpenXrPointer,
+    engine: BindingEngine,
 }
 
 pub(super) struct OpenXrPointer {
@@ -44,259 +29,39 @@ pub(super) struct OpenXrPointer {
     space: xr::Space,
 }
 
-pub(super) struct PhysicalInput {
-    profile_index: usize,
-    path: xr::Path,
-    action: PhysicalInputAction,
-}
-
-enum PhysicalInputAction {
-    Bool {
-        action: xr::Action<bool>,
-        current: Option<bool>,
-    },
-    Float {
-        action: xr::Action<f32>,
-        current: Option<f32>,
-    },
-}
-
-impl PhysicalInput {
-    fn update<G>(&mut self, session: &xr::Session<G>) -> anyhow::Result<()> {
-        match &mut self.action {
-            PhysicalInputAction::Bool { action, current } => {
-                let state = action.state(session, xr::Path::NULL)?;
-                *current = state.is_active.then_some(state.current_state);
-            }
-            PhysicalInputAction::Float { action, current } => {
-                let state = action.state(session, xr::Path::NULL)?;
-                *current = state.is_active.then_some(state.current_state);
-            }
-        }
-        Ok(())
-    }
-
-    fn pressed(&self, before: bool, threshold: [f32; 2]) -> bool {
-        match &self.action {
-            PhysicalInputAction::Bool { current, .. } => current.unwrap_or(false),
-            PhysicalInputAction::Float { current, .. } => {
-                let threshold = if before { threshold[0] } else { threshold[1] };
-                current.is_some_and(|value| value >= threshold - 0.001)
-            }
-        }
-    }
-}
-
-struct ButtonCondition {
-    input: usize,
-    threshold: [f32; 2],
-    active: bool,
-}
-
-impl ButtonCondition {
-    const fn new(input: usize, threshold: [f32; 2]) -> Self {
-        Self {
-            input,
-            threshold,
-            active: false,
-        }
-    }
-
-    fn update(&mut self, physical_inputs: &[PhysicalInput]) -> bool {
-        self.active = physical_inputs[self.input].pressed(self.active, self.threshold);
-        self.active
-    }
-}
-
-#[derive(Clone, Copy)]
-enum ClickCount {
-    Single,
-    Double,
-    Triple,
-}
-
-impl ClickCount {
-    const fn previous_clicks(self) -> usize {
-        match self {
-            Self::Single => 0,
-            Self::Double => 1,
-            Self::Triple => 2,
-        }
-    }
-
-    const fn timeout(self) -> Duration {
-        CLICK_TIMES[self.previous_clicks()]
-    }
-}
-
-struct MultiClickHandler {
-    count: ClickCount,
-    previous: [Option<Instant>; 2],
-    held_active: bool,
-    held_inactive: bool,
-}
-
-impl MultiClickHandler {
-    const fn new(count: ClickCount) -> Self {
-        Self {
-            count,
-            previous: [None, None],
-            held_active: false,
-            held_inactive: false,
-        }
-    }
-
-    fn check(&mut self, state: bool) -> bool {
-        if !state {
-            self.held_active = false;
-            self.held_inactive = false;
-            return false;
-        }
-
-        if self.held_active {
-            return true;
-        }
-
-        if self.held_inactive {
-            return false;
-        }
-
-        let previous_clicks = self.count.previous_clicks();
-        if previous_clicks == 0 {
-            self.held_active = true;
-            return true;
-        }
-
-        let now = Instant::now();
-        let passed = self.previous[..previous_clicks].iter().all(|instant| {
-            instant.is_some_and(|instant| now.duration_since(instant) < self.count.timeout())
-        });
-
-        if passed {
-            self.held_active = true;
-            self.previous = [None, None];
-        } else {
-            self.previous.rotate_right(1);
-            self.previous[0] = Some(now);
-            self.held_inactive = true;
-        }
-
-        passed
-    }
-}
-
-enum ButtonConditionSet {
-    Any(Vec<ButtonCondition>),
-    All(Vec<ButtonCondition>),
-}
-
-struct ButtonBinding {
-    conditions: ButtonConditionSet,
-    clicks: MultiClickHandler,
-}
-
-impl ButtonBinding {
-    fn state(&mut self, physical_inputs: &[PhysicalInput]) -> bool {
-        let active = match &mut self.conditions {
-            ButtonConditionSet::Any(conditions) => {
-                let mut active = false;
-                for condition in conditions {
-                    active |= condition.update(physical_inputs);
-                }
-                active
-            }
-            ButtonConditionSet::All(conditions) => {
-                let mut active = true;
-                for condition in conditions {
-                    active &= condition.update(physical_inputs);
-                }
-                active
-            }
-        };
-
-        self.clicks.check(active)
-    }
-}
-
-#[derive(Default)]
-struct CustomClickAction {
-    bindings: Vec<ButtonBinding>,
-}
-
-impl CustomClickAction {
-    fn add_binding(&mut self, binding: ButtonBinding) {
-        self.bindings.push(binding);
-    }
-
-    fn state(&mut self, physical_inputs: &[PhysicalInput]) -> bool {
-        let mut active = false;
-        for binding in &mut self.bindings {
-            active |= binding.state(physical_inputs);
-        }
-        active
-    }
-}
-
+/// Per-pointer pose and haptics. Buttons/axes are handled by [`BindingEngine`].
 pub(super) struct OpenXrHandSource {
     pose: xr::Action<xr::Posef>,
-    click: CustomClickAction,
-    grab: CustomClickAction,
-    alt_click: CustomClickAction,
-    show_hide: CustomClickAction,
-    toggle_dashboard: CustomClickAction,
-    space_drag: CustomClickAction,
-    space_rotate: CustomClickAction,
-    space_reset: CustomClickAction,
-    modifier_right: CustomClickAction,
-    modifier_middle: CustomClickAction,
-    move_mouse: CustomClickAction,
-    scroll: xr::Action<Vector2f>,
     haptics: xr::Action<xr::Haptic>,
-    volume_up: CustomClickAction,
-    volume_down: CustomClickAction,
 }
 
 impl OpenXrInputSource {
     pub fn new(xr: &XrState) -> anyhow::Result<Self> {
-        let mut action_set =
-            xr.session
-                .instance()
-                .create_action_set("wayvr", "WayVR Actions", 0)?;
+        let action_set = xr
+            .session
+            .instance()
+            .create_action_set("wayvr", "WayVR Actions", 0)?;
 
-        let mut left_source = OpenXrHandSource::new(&mut action_set, "left")?;
-        let mut right_source = OpenXrHandSource::new(&mut action_set, "right")?;
-        let mut fallback_source = OpenXrHandSource::new(&mut action_set, "handsfree")?;
-        let mut head_source = OpenXrHandSource::new(&mut action_set, "head")?;
+        let left_source = OpenXrHandSource::new(&action_set, "left")?;
+        let right_source = OpenXrHandSource::new(&action_set, "right")?;
+        let fallback_source = OpenXrHandSource::new(&action_set, "handsfree")?;
 
         let profiles = load_xr_input_profiles();
-        let (physical_inputs, physical_input_map) =
-            create_physical_inputs(&action_set, &xr.instance, &profiles)?;
+        let mut engine = BindingEngine::new(&xr.instance, &action_set, &profiles)?;
 
-        let mut hands: [&mut OpenXrHandSource; 4] = [
-            &mut left_source,
-            &mut right_source,
-            &mut fallback_source,
-            &mut head_source,
-        ];
-        suggest_bindings(
-            &xr.instance,
-            &mut hands,
-            &profiles,
-            &physical_inputs,
-            &physical_input_map,
-        );
+        let hands = [&left_source, &right_source, &fallback_source];
+        suggest_bindings(&xr.instance, &profiles, &hands, &mut engine);
 
         xr.session.attach_action_sets(&[&action_set])?;
 
         Ok(Self {
             action_set,
-            physical_inputs,
             pointers: [
                 OpenXrPointer::new(xr, left_source)?,
                 OpenXrPointer::new(xr, right_source)?,
             ],
             handsfree_pointer: OpenXrPointer::new(xr, fallback_source)?,
-            head: OpenXrPointer::new(xr, head_source)?,
+            engine,
         })
     }
 
@@ -317,14 +82,11 @@ impl OpenXrInputSource {
 
     pub fn update(&mut self, xr: &XrState, app: &mut AppState) -> anyhow::Result<()> {
         xr.session.sync_actions(&[(&self.action_set).into()])?;
+        self.engine.sample(&xr.session)?;
 
-        for input in &mut self.physical_inputs {
-            input.update(&xr.session)?;
-        }
-        let physical_inputs = &self.physical_inputs;
-
-        self.head
-            .update_head(&mut app.input_state.head, xr, physical_inputs)?;
+        app.input_state.head.now = PointerState::default();
+        self.engine
+            .evaluate(XrBindingHand::Head, &mut app.input_state.head.now);
 
         app.input_state.eye_gaze = if xr.extra_exts.ext_eye_gaze_interaction {
             self.handsfree_pointer.locate_tracked_pose(xr)?
@@ -359,15 +121,14 @@ impl OpenXrInputSource {
 
         if picking_focus.is_none() {
             let should_disable_lerp = app.input_state.should_disable_lerp();
-            for i in 0..2 {
+            for (i, hand) in [XrBindingHand::Left, XrBindingHand::Right]
+                .into_iter()
+                .enumerate()
+            {
                 let pointer = &mut app.input_state.pointers[i];
-                self.pointers[i].update(
-                    pointer,
-                    xr,
-                    &app.session,
-                    !should_disable_lerp,
-                    physical_inputs,
-                )?;
+                self.pointers[i].update(pointer, xr, &app.session, !should_disable_lerp)?;
+                pointer.now = PointerState::default();
+                self.engine.evaluate(hand, &mut pointer.now);
                 any_tracked |= pointer.tracked;
             }
         } else {
@@ -387,15 +148,24 @@ impl OpenXrInputSource {
         }
 
         if !picking_focus.is_none() || !any_tracked {
-            self.handsfree_pointer.update_handsfree(
-                &mut app.input_state.pointers[0],
+            let pointer = &mut app.input_state.pointers[0];
+            let handsfree_state = app.input_state.handsfree_state;
+            let load_bindings = self.handsfree_pointer.update_handsfree(
+                pointer,
                 xr,
                 &app.session,
                 hmd,
                 hmd_tracked,
-                &app.input_state.handsfree_state,
-                physical_inputs,
+                &handsfree_state,
             )?;
+            if load_bindings {
+                pointer.now = PointerState::default();
+                self.engine
+                    .evaluate(XrBindingHand::Handsfree, &mut pointer.now);
+                pointer.now.click_modifier_right = handsfree_state.click_modifier_right;
+                pointer.now.click_modifier_middle = handsfree_state.click_modifier_middle;
+                pointer.now.scroll_y = handsfree_state.scroll_y;
+            }
         }
 
         app.session.config.handsfree_pointer = old_handsfree;
@@ -505,7 +275,7 @@ impl OpenXrPointer {
             .then(|| posef_to_transform(&location.pose)))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Loads the handsfree pose. Returns whether handsfree bindings should be evaluated.
     pub(super) fn update_handsfree(
         &mut self,
         pointer: &mut Pointer,
@@ -514,10 +284,9 @@ impl OpenXrPointer {
         hmd: Affine3A,
         hmd_tracked: bool,
         handsfree_state: &PointerState,
-        physical_inputs: &[PhysicalInput],
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         match session.config.handsfree_pointer {
-            HandsfreePointer::None => return Ok(()),
+            HandsfreePointer::None => return Ok(false),
             HandsfreePointer::Hmd | HandsfreePointer::HmdOnly => {
                 pointer.tracked = hmd_tracked;
                 pointer.raw_pose = hmd;
@@ -558,15 +327,11 @@ impl OpenXrPointer {
             pointer.now.scroll_y = handsfree_state.scroll_y;
 
             // skip action loading
-            return Ok(());
+            return Ok(false);
         }
 
-        self.pointer_load_actions(&mut pointer.now, xr, physical_inputs)?;
-        pointer.now.click_modifier_right = handsfree_state.click_modifier_right;
-        pointer.now.click_modifier_middle = handsfree_state.click_modifier_middle;
-        pointer.now.scroll_y = handsfree_state.scroll_y;
-
-        Ok(())
+        // caller evaluates the handsfree bindings, then applies handsfree_state on top
+        Ok(true)
     }
 
     pub(super) fn update(
@@ -575,7 +340,6 @@ impl OpenXrPointer {
         xr: &XrState,
         session: &AppSession,
         do_lerp: bool,
-        physical_inputs: &[PhysicalInput],
     ) -> anyhow::Result<()> {
         pointer.handsfree = false;
         self.pointer_load_pose(
@@ -586,20 +350,7 @@ impl OpenXrPointer {
             } else {
                 None
             },
-        )?;
-        self.pointer_load_actions(&mut pointer.now, xr, physical_inputs)?;
-
-        Ok(())
-    }
-
-    pub(super) fn update_head(
-        &mut self,
-        head: &mut HeadInput,
-        xr: &XrState,
-        physical_inputs: &[PhysicalInput],
-    ) -> anyhow::Result<()> {
-        self.pointer_load_actions(&mut head.now, xr, physical_inputs)?;
-        Ok(())
+        )
     }
 
     fn pointer_load_pose(
@@ -638,331 +389,38 @@ impl OpenXrPointer {
         }
         Ok(())
     }
-
-    fn pointer_load_actions(
-        &mut self,
-        pointer_state: &mut PointerState,
-        xr: &XrState,
-        physical_inputs: &[PhysicalInput],
-    ) -> anyhow::Result<()> {
-        pointer_state.click = self.source.click.state(physical_inputs);
-
-        pointer_state.grab = self.source.grab.state(physical_inputs);
-
-        let scroll = self
-            .source
-            .scroll
-            .state(&xr.session, xr::Path::NULL)?
-            .current_state;
-
-        pointer_state.scroll_x = scroll.x;
-        pointer_state.scroll_y = scroll.y;
-
-        pointer_state.alt_click = self.source.alt_click.state(physical_inputs);
-
-        pointer_state.show_hide = self.source.show_hide.state(physical_inputs);
-
-        pointer_state.click_modifier_right = self.source.modifier_right.state(physical_inputs);
-
-        pointer_state.toggle_dashboard = self.source.toggle_dashboard.state(physical_inputs);
-
-        pointer_state.click_modifier_middle = self.source.modifier_middle.state(physical_inputs);
-
-        pointer_state.move_mouse = self.source.move_mouse.state(physical_inputs);
-
-        pointer_state.space_drag = self.source.space_drag.state(physical_inputs);
-
-        pointer_state.space_rotate = self.source.space_rotate.state(physical_inputs);
-
-        pointer_state.space_reset = self.source.space_reset.state(physical_inputs);
-
-        pointer_state.volume_up = self.source.volume_up.state(physical_inputs);
-
-        pointer_state.volume_down = self.source.volume_down.state(physical_inputs);
-
-        Ok(())
-    }
 }
 
-// supported direct action types: Haptic, Posef, Vector2f
 impl OpenXrHandSource {
-    pub(super) fn new(action_set: &mut xr::ActionSet, side: &str) -> anyhow::Result<Self> {
-        let action_pose = action_set.create_action::<xr::Posef>(
-            &format!("{side}_hand"),
-            &format!("{side} hand pose"),
-            &[],
-        )?;
-
-        let action_scroll = action_set.create_action::<Vector2f>(
-            &format!("{side}_scroll"),
-            &format!("{side} hand scroll"),
-            &[],
-        )?;
-        let action_haptics = action_set.create_action::<xr::Haptic>(
-            &format!("{side}_haptics"),
-            &format!("{side} hand haptics"),
-            &[],
-        )?;
-
+    fn new(action_set: &xr::ActionSet, side: &str) -> anyhow::Result<Self> {
         Ok(Self {
-            pose: action_pose,
-            click: CustomClickAction::default(),
-            grab: CustomClickAction::default(),
-            scroll: action_scroll,
-            alt_click: CustomClickAction::default(),
-            show_hide: CustomClickAction::default(),
-            toggle_dashboard: CustomClickAction::default(),
-            space_drag: CustomClickAction::default(),
-            space_rotate: CustomClickAction::default(),
-            space_reset: CustomClickAction::default(),
-            modifier_right: CustomClickAction::default(),
-            modifier_middle: CustomClickAction::default(),
-            move_mouse: CustomClickAction::default(),
-            haptics: action_haptics,
-            volume_up: CustomClickAction::default(),
-            volume_down: CustomClickAction::default(),
+            pose: action_set.create_action::<xr::Posef>(
+                &format!("{side}_hand"),
+                &format!("{side} hand pose"),
+                &[],
+            )?,
+            haptics: action_set.create_action::<xr::Haptic>(
+                &format!("{side}_haptics"),
+                &format!("{side} hand haptics"),
+                &[],
+            )?,
         })
     }
 }
 
-fn to_path(path_str: &str, instance: &xr::Instance) -> Option<xr::Path> {
-    instance
-        .string_to_path(path_str)
-        .inspect_err(|_| {
-            log::warn!("Invalid binding path: {path_str}");
-        })
-        .ok()
+fn to_paths(maybe_path_str: Option<&str>, instance: &xr::Instance) -> Option<xr::Path> {
+    maybe_path_str.and_then(|s| {
+        instance
+            .string_to_path(s)
+            .inspect_err(|_| {
+                log::warn!("Invalid binding path: {s}");
+            })
+            .ok()
+    })
 }
 
-fn is_bool(path_str: &str) -> bool {
-    path_str
-        .split('/')
-        .next_back()
-        .is_some_and(|last| matches!(last, "click" | "touch") || last.starts_with("dpad_"))
-}
-
-fn for_each_path(spec: Option<&OneOrMany<String>>, mut f: impl FnMut(&str)) {
-    let Some(spec) = spec else {
-        return;
-    };
-
-    match spec {
-        OneOrMany::One(path) => f(path),
-        OneOrMany::Many(paths) => paths.iter().for_each(|path| f(path)),
-    }
-}
-
-const fn button_actions(profile: &OpenXrInputProfile) -> [Option<&OpenXrInputAction>; 13] {
-    [
-        profile.click.as_ref(),
-        profile.alt_click.as_ref(),
-        profile.grab.as_ref(),
-        profile.show_hide.as_ref(),
-        profile.toggle_dashboard.as_ref(),
-        profile.space_drag.as_ref(),
-        profile.space_rotate.as_ref(),
-        profile.space_reset.as_ref(),
-        profile.click_modifier_right.as_ref(),
-        profile.click_modifier_middle.as_ref(),
-        profile.move_mouse.as_ref(),
-        profile.volume_up.as_ref(),
-        profile.volume_down.as_ref(),
-    ]
-}
-
-fn action_spec(action: &OpenXrInputAction, side: usize) -> Option<&OneOrMany<String>> {
-    match side {
-        0 => action.left.as_ref(),
-        1 => action.right.as_ref(),
-        2 => action.handsfree.as_ref(),
-        3 => action.head.as_ref(),
-        _ => unreachable!(),
-    }
-}
-
-fn action_chord(action: &OpenXrInputAction, side: usize) -> Option<&[OpenXrInputChordMember]> {
-    match side {
-        0 => action.left_chord.as_deref(),
-        1 => action.right_chord.as_deref(),
-        2 | 3 => None,
-        _ => unreachable!(),
-    }
-}
-
-fn action_threshold(action: &OpenXrInputAction, side: usize) -> [f32; 2] {
-    match side {
-        0 => action.threshold_left,
-        1 => action.threshold_right,
-        2 | 3 => None,
-        _ => unreachable!(),
-    }
-    .unwrap_or(DEFAULT_BUTTON_THRESHOLDS)
-}
-
-fn click_count(action: &OpenXrInputAction) -> ClickCount {
-    if action.triple_click.unwrap_or(false) {
-        ClickCount::Triple
-    } else if action.double_click.unwrap_or(false) {
-        ClickCount::Double
-    } else {
-        ClickCount::Single
-    }
-}
-
-type PhysicalInputMap = HashMap<(usize, String), usize>;
-
-fn create_physical_inputs(
-    action_set: &xr::ActionSet,
-    instance: &xr::Instance,
-    profiles: &[OpenXrInputProfile],
-) -> anyhow::Result<(Vec<PhysicalInput>, PhysicalInputMap)> {
-    let mut plans = Vec::<(usize, xr::Path, bool)>::new();
-    let mut map = PhysicalInputMap::new();
-
-    for (profile_index, profile) in profiles.iter().enumerate() {
-        if instance.string_to_path(&profile.profile).is_err() {
-            log::warn!("Invalid interaction profile path: {}", profile.profile);
-            continue;
-        }
-
-        let mut add_path = |path_str: &str| {
-            let key = (profile_index, path_str.to_owned());
-            if map.contains_key(&key) {
-                return;
-            }
-
-            let Some(path) = to_path(path_str, instance) else {
-                return;
-            };
-
-            let index = plans.len();
-            plans.push((profile_index, path, is_bool(path_str)));
-            map.insert(key, index);
-        };
-
-        for action in button_actions(profile).into_iter().flatten() {
-            for side in 0..4 {
-                for_each_path(action_spec(action, side), &mut add_path);
-            }
-
-            if let Some(chord) = action.left_chord.as_deref() {
-                for member in chord {
-                    add_path(member.path());
-                }
-            }
-            if let Some(chord) = action.right_chord.as_deref() {
-                for member in chord {
-                    add_path(member.path());
-                }
-            }
-        }
-    }
-
-    let mut physical_inputs = Vec::with_capacity(plans.len());
-    for (index, (profile_index, path, bool_input)) in plans.into_iter().enumerate() {
-        let name = format!("physical_input_{index}");
-        let display_name = format!("Physical input {index}");
-        let action = if bool_input {
-            PhysicalInputAction::Bool {
-                action: action_set.create_action::<bool>(&name, &display_name, &[])?,
-                current: None,
-            }
-        } else {
-            PhysicalInputAction::Float {
-                action: action_set.create_action::<f32>(&name, &display_name, &[])?,
-                current: None,
-            }
-        };
-
-        physical_inputs.push(PhysicalInput {
-            profile_index,
-            path,
-            action,
-        });
-    }
-
-    log::debug!(
-        "Created {} OpenXR physical button actions",
-        physical_inputs.len()
-    );
-
-    Ok((physical_inputs, map))
-}
-
-fn physical_input_index(map: &PhysicalInputMap, profile_index: usize, path: &str) -> Option<usize> {
-    map.get(&(profile_index, path.to_owned())).copied()
-}
-
-fn build_button_bindings(
-    action: &OpenXrInputAction,
-    side: usize,
-    profile_index: usize,
-    physical_input_map: &PhysicalInputMap,
-) -> Vec<ButtonBinding> {
-    let mut bindings = Vec::with_capacity(2);
-    let threshold = action_threshold(action, side);
-    let count = click_count(action);
-
-    let mut alternatives = Vec::new();
-    for_each_path(action_spec(action, side), |path| {
-        if let Some(input) = physical_input_index(physical_input_map, profile_index, path) {
-            alternatives.push(ButtonCondition::new(input, threshold));
-        }
-    });
-    if !alternatives.is_empty() {
-        bindings.push(ButtonBinding {
-            conditions: ButtonConditionSet::Any(alternatives),
-            clicks: MultiClickHandler::new(count),
-        });
-    }
-
-    if let Some(members) = action_chord(action, side).filter(|members| !members.is_empty()) {
-        let mut conditions = Vec::with_capacity(members.len());
-        let mut valid = true;
-        for member in members {
-            let Some(input) =
-                physical_input_index(physical_input_map, profile_index, member.path())
-            else {
-                // Never turn an invalid chord into a smaller, easier-to-trigger chord.
-                valid = false;
-                break;
-            };
-            conditions.push(ButtonCondition::new(
-                input,
-                member.threshold().unwrap_or(DEFAULT_BUTTON_THRESHOLDS),
-            ));
-        }
-
-        if valid {
-            bindings.push(ButtonBinding {
-                conditions: ButtonConditionSet::All(conditions),
-                clicks: MultiClickHandler::new(count),
-            });
-        }
-    }
-
-    bindings
-}
-
-fn add_button_bindings(
-    action: Option<&OpenXrInputAction>,
-    profile_index: usize,
-    sources: &mut [&mut OpenXrHandSource; 4],
-    physical_input_map: &PhysicalInputMap,
-    field: fn(&mut OpenXrHandSource) -> &mut CustomClickAction,
-) {
-    let Some(action) = action else {
-        return;
-    };
-
-    for (side, source) in sources.iter_mut().enumerate() {
-        for binding in build_button_bindings(action, side, profile_index, physical_input_map) {
-            field(source).add_binding(binding);
-        }
-    }
-}
-
-macro_rules! add_direct_bindings {
+// TODO: rename this bad func name
+macro_rules! add_custom_lr {
     ($action:expr, $field:ident, $hands:expr, $bindings:expr, $instance:expr) => {
         if let Some(action) = $action {
             for i in 0..3 {
@@ -970,167 +428,72 @@ macro_rules! add_direct_bindings {
                     0 => action.left.as_ref(),
                     1 => action.right.as_ref(),
                     2 => action.handsfree.as_ref(),
-                    3 => action.head.as_ref(),
                     _ => unreachable!(),
                 };
 
-                for_each_path(spec, |path_str| {
-                    if let Some(path) = to_path(path_str, $instance) {
-                        $bindings.push(xr::Binding::new(&$hands[i].$field, path));
+                if let Some(spec) = spec {
+                    let iter: Box<dyn Iterator<Item = &String>> = match spec {
+                        OneOrMany::One(s) => Box::new(std::iter::once(s)),
+                        OneOrMany::Many(v) => Box::new(v.iter()),
+                    };
+
+                    for s in iter {
+                        if let Some(p) = to_paths(Some(s.as_str()), $instance) {
+                            $bindings.push(xr::Binding::new(&$hands[i].$field, p));
+                        }
                     }
-                });
+                };
             }
-        }
+        };
     };
 }
 
-#[allow(clippy::too_many_lines)]
+/// Suggest pose/haptic + binding-engine inputs for every profile. Paths the runtime rejects are
+/// dropped one by one (and the bindings using them disabled) instead of losing the whole profile.
 fn suggest_bindings(
     instance: &xr::Instance,
-    sources: &mut [&mut OpenXrHandSource; 4],
-    profiles: &[OpenXrInputProfile],
-    physical_inputs: &[PhysicalInput],
-    physical_input_map: &PhysicalInputMap,
+    profiles: &[wlx_common::openxr_actions::OpenXrInputProfile],
+    hands: &[&OpenXrHandSource; 3],
+    engine: &mut BindingEngine,
 ) {
-    for (profile_index, profile) in profiles.iter().enumerate() {
-        log::debug!("Loading profile {}", profile.profile);
-
+    for profile in profiles {
         let Ok(profile_path) = instance.string_to_path(&profile.profile) else {
-            log::warn!("Profile not supported: {}", profile.profile);
             continue;
         };
+        let name = &profile.profile;
 
-        // create out virtual buttons, then the xr::Binding's
-        add_button_bindings(
-            profile.click.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.click,
-        );
-        add_button_bindings(
-            profile.alt_click.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.alt_click,
-        );
-        add_button_bindings(
-            profile.grab.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.grab,
-        );
-        add_button_bindings(
-            profile.show_hide.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.show_hide,
-        );
-        add_button_bindings(
-            profile.toggle_dashboard.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.toggle_dashboard,
-        );
-        add_button_bindings(
-            profile.space_drag.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.space_drag,
-        );
-        add_button_bindings(
-            profile.space_rotate.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.space_rotate,
-        );
-        add_button_bindings(
-            profile.space_reset.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.space_reset,
-        );
-        add_button_bindings(
-            profile.click_modifier_right.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.modifier_right,
-        );
-        add_button_bindings(
-            profile.click_modifier_middle.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.modifier_middle,
-        );
-        add_button_bindings(
-            profile.move_mouse.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.move_mouse,
-        );
-        add_button_bindings(
-            profile.volume_up.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.volume_up,
-        );
-        add_button_bindings(
-            profile.volume_down.as_ref(),
-            profile_index,
-            sources,
-            physical_input_map,
-            |hand| &mut hand.volume_down,
-        );
+        let mut sources = engine.suggestions(instance, profile_path);
+        let mut rejected = Vec::new();
 
-        let mut bindings: Vec<xr::Binding> = vec![];
+        let try_suggest = |sources: &[(usize, xr::Path)], engine: &BindingEngine| {
+            let mut bindings: Vec<xr::Binding> = vec![];
+            add_custom_lr!(&profile.pose, pose, hands, bindings, instance);
+            add_custom_lr!(&profile.haptic, haptics, hands, bindings, instance);
+            for (src, path) in sources {
+                bindings.push(engine.binding_for(*src, *path));
+            }
+            instance.suggest_interaction_profile_bindings(profile_path, &bindings)
+        };
 
-        add_direct_bindings!(profile.pose.as_ref(), pose, sources, bindings, instance);
-        add_direct_bindings!(
-            profile.haptic.as_ref(),
-            haptics,
-            sources,
-            bindings,
-            instance
-        );
-        add_direct_bindings!(profile.scroll.as_ref(), scroll, sources, bindings, instance);
-
-        // 1 physical source → 1 action per interaction profile
-        for input in physical_inputs
-            .iter()
-            .filter(|input| input.profile_index == profile_index)
-        {
-            match &input.action {
-                PhysicalInputAction::Bool { action, .. } => {
-                    bindings.push(xr::Binding::new(action, input.path));
+        if let Err(e) = try_suggest(&sources, engine) {
+            // find the offending paths: keep every input that works on its own
+            log::warn!("{name}: some bindings rejected ({e}), checking paths one by one");
+            sources.retain(|s| {
+                let ok = try_suggest(std::slice::from_ref(s), engine).is_ok();
+                if !ok {
+                    rejected.push(s.0);
                 }
-                PhysicalInputAction::Float { action, .. } => {
-                    bindings.push(xr::Binding::new(action, input.path));
-                }
+                ok
+            });
+            if let Err(e) = try_suggest(&sources, engine) {
+                log::warn!("Could not apply bindings for {name}: {e}");
+                continue;
             }
         }
-
-        let profile_name = profile
-            .profile
-            .strip_prefix("/interaction_profiles/")
-            .unwrap_or(&profile.profile);
-        if instance
-            .suggest_interaction_profile_bindings(profile_path, &bindings)
-            .is_err()
-        {
-            log::warn!("Could not apply bindings for {profile_name}");
-        } else {
-            log::debug!("Bindings for {profile_name} bound successfully.");
+        for src in rejected {
+            log::warn!("{name}: path not supported: {}", engine.source_path(src));
+            engine.reject_source(profile_path, src);
         }
+        log::debug!("Bindings for {name} applied.");
     }
 }

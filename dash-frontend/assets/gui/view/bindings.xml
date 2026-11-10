@@ -6,24 +6,28 @@
 
   <!-- id, min, max, step, value, value2, tooltip -->
   <template name="ThresholdSlider">
-    <Slider id="${id}" width="200" height="24" min_value="${min}" max_value="${max}" step="${step}" value="${value}" value2="${value2}" tooltip="${tooltip}" />
+    <Slider id="${id}" width="180" height="24" min_value="${min}" max_value="${max}" step="${step}" value="${value}" value2="${value2}" tooltip="${tooltip}" />
   </template>
 
-  <!-- id, translation  -->
-  <template name="ActionRow">
-    <rectangle macro="group_box" id="${id}">
-      <!-- top row -->
-      <div flex_direction="row" gap="8" align_items="center">
-        <sprite src_builtin="@/dashboard/controller.svg" width="24" height="24" color="on_background"/>
-        <label translation="${translation}" color="primary" weight="bold" size="14" />
-      </div>
-      <!-- filled-in at runtime -->
-    </rectangle>
+  <!-- id, min, max, step, value, tooltip -->
+  <template name="ValueSlider">
+    <Slider id="${id}" width="140" height="24" min_value="${min}" max_value="${max}" step="${step}" value="${value}" tooltip="${tooltip}" />
+  </template>
+
+  <!-- id, translation, icon -->
+  <template name="SmallButton">
+    <Button id="${id}" sprite_src_builtin="${icon}" height="32" translation="${translation}" />
+  </template>
+
+  <!-- id: one binding, filled in at runtime (action line, one line per input, add input) -->
+  <template name="BindingCard">
+    <rectangle macro="group_box" id="${id}" width="100%" />
   </template>
 
   <elements>
     <div flex_direction="column" gap="8" width="100%">
       <div flex_direction="column" gap="8" align_items="center" overflow_y="scroll" width="100%" padding="16">
+        <label translation="APP_SETTINGS.BINDINGS.HELP" wrap="1" color="on_background_variant" />
         <div id="list_parent" flex_direction="column" gap="6" width="100%"></div>
       </div>
       <rectangle color="background_contrast" flex_direction="row" gap="8" justify_content="end" padding="8">

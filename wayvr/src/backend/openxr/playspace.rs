@@ -23,6 +23,8 @@ struct MoverData<T> {
 pub(super) struct PlayspaceMover {
     drag: Option<MoverData<Vec3A>>,
     rotate: Option<MoverData<Affine3A>>,
+    /// current rotation is free-axis (space_rotate_free binding), regardless of space_rotate_unlocked
+    rotate_free: bool,
     gravity: SpaceGravity,
     playspace_state: PlayspaceState,
 }
@@ -39,6 +41,7 @@ impl PlayspaceMover {
         Self {
             drag: None,
             rotate: None,
+            rotate_free: false,
             gravity: SpaceGravity::new(),
             playspace_state: load_playspace_state().unwrap_or_default(),
         }
@@ -98,8 +101,29 @@ impl PlayspaceMover {
         }
 
         if let Some(mut data) = self.rotate.take() {
+            // a normal rotation turns into a free one when the free binding kicks in
+            // (e.g. second hand joins), so pressing both at slightly different times works
+            if !self.rotate_free
+                && !start_blocked
+                && let Some(i) = app
+                    .input_state
+                    .pointers
+                    .iter()
+                    .position(|p| p.now.space_rotate_free)
+            {
+                log::info!("Space rotate: switching to free rotation");
+                self.rotate_free = true;
+                data.hand = i;
+                data.hand_pose = data.pose * app.input_state.pointers[i].raw_pose;
+            }
+
             let pointer = &app.input_state.pointers[data.hand];
-            if !pointer.now.space_rotate {
+            let held = if self.rotate_free {
+                pointer.now.space_rotate_free
+            } else {
+                pointer.now.space_rotate
+            };
+            if !held {
                 log::info!("End space rotate");
                 return;
             }
@@ -107,7 +131,7 @@ impl PlayspaceMover {
             let new_hand = data.pose * app.input_state.pointers[data.hand].raw_pose;
             let before_pose = data.pose;
 
-            if app.session.config.space_rotate_unlocked {
+            if !self.rotate_free && app.session.config.space_rotate_unlocked {
                 // pivot on the hand so the body orbits it
                 let pose = new_hand * data.hand_pose.inverse() * data.pose;
                 data.pose = Affine3A::from_rotation_translation(
@@ -120,12 +144,16 @@ impl PlayspaceMover {
                     * Quat::from_affine3(&(new_hand * data.hand_pose.inverse()))
                     * pose_quat)
                     .normalize();
-                let rel_y = f32::atan2(
-                    2.0 * dq.y.mul_add(dq.w, dq.x * dq.z),
-                    2.0f32.mul_add(dq.w.mul_add(dq.w, dq.x * dq.x), -1.0),
-                );
-
-                let mut space_transform = Affine3A::from_rotation_y(rel_y);
+                // free rotation turns on all axes around the head
+                let mut space_transform = if self.rotate_free {
+                    Affine3A::from_quat(dq)
+                } else {
+                    let rel_y = f32::atan2(
+                        2.0 * dq.y.mul_add(dq.w, dq.x * dq.z),
+                        2.0f32.mul_add(dq.w.mul_add(dq.w, dq.x * dq.x), -1.0),
+                    );
+                    Affine3A::from_rotation_y(rel_y)
+                };
                 space_transform.translation = (space_transform
                     .transform_vector3a(app.input_state.hmd.translation)
                     - app.input_state.hmd.translation)
@@ -152,9 +180,25 @@ impl PlayspaceMover {
             // drag and rotate can share a button
             return;
         }
-        // start space rotate
-        for (i, pointer) in app.input_state.pointers.iter().enumerate() {
-            if pointer.now.space_rotate && !start_blocked {
+        // start space rotate (free-axis binding first)
+        let pointers = &app.input_state.pointers;
+        let start = if start_blocked {
+            None
+        } else {
+            pointers
+                .iter()
+                .position(|p| p.now.space_rotate_free)
+                .map(|i| (i, true))
+                .or_else(|| {
+                    pointers
+                        .iter()
+                        .position(|p| p.now.space_rotate)
+                        .map(|i| (i, false))
+                })
+        };
+        if let Some((i, free)) = start {
+            let pointer = &pointers[i];
+            {
                 let Ok(pose) = monado
                     .ipc
                     .get_reference_space_offset(ReferenceSpaceType::Stage)
@@ -172,8 +216,9 @@ impl PlayspaceMover {
                     hand: i,
                     hand_pose,
                 });
+                self.rotate_free = free;
                 self.drag = None;
-                log::info!("Start space rotate");
+                log::info!("Start space rotate (free: {free})");
                 return;
             }
         }

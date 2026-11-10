@@ -54,7 +54,8 @@
 				"VALUE": "Value",
 				"PROXIMITY": "Proximity",
 				"X_AXIS": "X axis",
-				"Y_AXIS": "Y axis"
+				"Y_AXIS": "Y axis",
+				"POSITION": "2D position"
 			},
 			"TYPE": {
 				"BUMPER": "Bumper",
@@ -80,9 +81,9 @@
 				"TYPE": "Tap count"
 			},
 			"ACTION": {
-				"CLICK": "Click*",
-				"GRAB": "Grab*",
-				"ALT_CLICK": "Custom shell exec (set alt_click in config)",
+				"CLICK": "Click (left, or per held modifier)",
+				"GRAB": "Grab",
+				"ALT_CLICK": "Custom shell exec (alt_click in config)",
 				"SHOW_HIDE": "Show, hide, recenter*",
 				"TOGGLE_DASHBOARD": "Toggle dashboard",
 				"SPACE_DRAG": "Playspace drag",
@@ -91,7 +92,12 @@
 				"CLICK_MODIFIER_RIGHT": "Right-click modifier",
 				"CLICK_MODIFIER_MIDDLE": "Middle-click modifier",
 				"MOVE_MOUSE": "Move mouse (if off by default)",
-				"SCROLL": "Scroll*"
+				"SCROLL": "Scroll",
+				"CLICK_RIGHT": "Right click",
+				"CLICK_MIDDLE": "Middle click",
+				"SPACE_ROTATE_FREE": "Playspace rotate (all axes)",
+				"VOLUME_UP": "Volume up",
+				"VOLUME_DOWN": "Volume down"
 			},
 			"LEFT": "Left",
 			"RIGHT": "Right",
@@ -100,7 +106,40 @@
 			"CHORD_INPUT_HAND": "Input hand",
 			"COMPONENT": "Actuation type",
 			"SUBPATH": "Actuating control",
-			"THRESHOLD": "Activate when above upper value\nDeactivate when below lower value"
+			"THRESHOLD": "Activate when above upper value\nDeactivate when below lower value",
+			"HELP": "Each binding fires its action while ALL its inputs are active. Inputs can come from either hand. Analog inputs have their own threshold, 2D positions can require a region, and any input can be inverted (active while NOT pressed). Saving rewrites openxr_actions.json5; changes apply within a second, no restart needed.",
+			"ACTION_HELP": "What this binding does",
+			"POINTER": {
+				"LEFT": "Left pointer",
+				"RIGHT": "Right pointer",
+				"HANDSFREE": "Handsfree",
+				"HEAD": "Headset"
+			},
+			"POINTER_HELP": "Which pointer the action applies to.\nThe inputs can still be on either hand.",
+			"REGION": {
+				"ANY": "Any (pushed)",
+				"TOP": "Top half",
+				"BOTTOM": "Bottom half",
+				"LEFT": "Left half",
+				"RIGHT": "Right half",
+				"NORTH": "North edge",
+				"SOUTH": "South edge",
+				"EAST": "East edge",
+				"WEST": "West edge",
+				"CENTER": "Center"
+			},
+			"REGION_HELP": "Part of the 2D input that must be touched.\nAny = pushed past the threshold in any direction.",
+			"DEADZONE": "Halves: dead band around the middle.\nEdges/center: radius of the center circle.",
+			"INVERT": {
+				"NORMAL": "Active",
+				"INVERTED": "Not active"
+			},
+			"INVERT_HELP": "Not active = this input must NOT be pressed/touched",
+			"INPUT_HAND_HELP": "Hand of this input",
+			"ADD_BINDING": "Add binding",
+			"ADD_INPUT": "Add input",
+			"REMOVE_INPUT": "Remove input",
+			"DELETE_BINDING": "Delete binding"
 		},
 		"BROWSE_ONLINE_CATALOG": "Browse online catalog...",
 		"BROWSE_SKYMAPS": "Browse skymaps",
