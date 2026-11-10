@@ -1,3 +1,4 @@
+pub mod beyond;
 pub mod dbus;
 pub mod hid;
 pub mod input;

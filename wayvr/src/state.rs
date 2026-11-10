@@ -285,6 +285,10 @@ impl AppState {
         self.notifications.run_dbus(&mut self.dbus);
         self.notifications.run_udp();
 
+        // The Beyond can't say what brightness it is set to: the slider shows the one last set
+        // from here, also after a restart.
+        crate::subsystem::beyond::restore_brightness();
+
         #[cfg(feature = "openxr")]
         if self.feats.xr_backend.is_open_xr() {
             use crate::backend::openxr::monado_state::MonadoState;

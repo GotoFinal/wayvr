@@ -660,6 +660,11 @@ impl DashInterface<AppState> for DashInterfaceLive {
 
     #[cfg(feature = "openxr")]
     fn monado_brightness_get(&mut self, app: &mut AppState) -> Option<f32> {
+        // Bigscreen Beyond: Monado can't control it (driver reports no analog gain), use its HID
+        if let Some(percent) = crate::subsystem::beyond::brightness() {
+            return Some(percent / 100.0);
+        }
+
         let Some(monado) = &mut app.monado_state else {
             return None;
         };
@@ -669,6 +674,13 @@ impl DashInterface<AppState> for DashInterfaceLive {
 
     #[cfg(feature = "openxr")]
     fn monado_brightness_set(&mut self, app: &mut AppState, brightness: f32) -> Option<()> {
+        if crate::subsystem::beyond::find_device().is_some() {
+            return crate::subsystem::beyond::set_brightness(brightness * 100.0)
+                .inspect_err(|e| log::error!("Could not set Bigscreen Beyond brightness: {e:?}"))
+                .ok()
+                .map(|_| ());
+        }
+
         let Some(monado) = &mut app.monado_state else {
             return None;
         };
