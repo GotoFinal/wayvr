@@ -5,6 +5,7 @@ use wlx_common::config::GeneralConfig;
 
 use crate::{
     backend::{
+        input::{HapticEvent, Haptics},
         playspace_common::{self, SpaceGravity, SpaceGravityUpdateParams},
         task::PlayspaceTask,
     },
@@ -25,6 +26,10 @@ pub(super) struct PlayspaceMover {
     rotate: Option<MoverData<Affine3A>>,
     /// current rotation is free-axis (space_rotate_free binding), regardless of space_rotate_unlocked
     rotate_free: bool,
+    /// haptic pulses to send at the start of the next update (pointer index, event)
+    haptic_queue: Vec<(usize, HapticEvent)>,
+    /// meters dragged / degrees rotated since the last playspace tick pulse
+    haptic_accum: f32,
     gravity: SpaceGravity,
     playspace_state: PlayspaceState,
 }
@@ -42,6 +47,8 @@ impl PlayspaceMover {
             drag: None,
             rotate: None,
             rotate_free: false,
+            haptic_queue: Vec::new(),
+            haptic_accum: 0.0,
             gravity: SpaceGravity::new(),
             playspace_state: load_playspace_state().unwrap_or_default(),
         }
@@ -81,6 +88,13 @@ impl PlayspaceMover {
         overlays: &mut OverlayWindowManager<OpenXrOverlayData>,
         app: &mut AppState,
     ) {
+        for (idx, event) in self.haptic_queue.drain(..) {
+            let pulse = Haptics::for_event(&app.session.config, event);
+            if let Some(p) = app.input_state.pointers.get_mut(idx) {
+                p.pending_haptics = Haptics::stronger(p.pending_haptics, pulse);
+            }
+        }
+
         let Some(monado) = &mut app.monado_state else {
             return; // monado not available
         };
@@ -125,11 +139,20 @@ impl PlayspaceMover {
             };
             if !held {
                 log::info!("End space rotate");
+                self.haptic_queue.push((data.hand, HapticEvent::PlayspaceEnd));
                 return;
             }
 
             let new_hand = data.pose * app.input_state.pointers[data.hand].raw_pose;
             let before_pose = data.pose;
+
+            let turn = Quat::from_affine3(&(new_hand * data.hand_pose.inverse())).normalize();
+            self.haptic_accum += turn.to_axis_angle().1.abs().to_degrees();
+            let tick = app.session.config.haptics_events.playspace_tick_angle;
+            if tick > 0.0 && self.haptic_accum >= tick {
+                self.haptic_accum %= tick;
+                self.haptic_queue.push((data.hand, HapticEvent::PlayspaceTick));
+            }
 
             if !self.rotate_free && app.session.config.space_rotate_unlocked {
                 // pivot on the hand so the body orbits it
@@ -219,6 +242,8 @@ impl PlayspaceMover {
                 self.rotate_free = free;
                 self.drag = None;
                 log::info!("Start space rotate (free: {free})");
+                self.haptic_accum = 0.0;
+                self.haptic_queue.push((i, HapticEvent::PlayspaceStart));
                 return;
             }
         }
@@ -243,12 +268,20 @@ impl PlayspaceMover {
                 );
 
                 log::info!("End space drag");
+                self.haptic_queue.push((data.hand, HapticEvent::PlayspaceEnd));
                 return;
             }
 
             if relative_pos.length_squared() > 1000.0 {
                 log::warn!("Space drag too fast, ignoring");
                 return;
+            }
+
+            self.haptic_accum += relative_pos.length();
+            let tick = app.session.config.haptics_events.playspace_tick_distance;
+            if tick > 0.0 && self.haptic_accum >= tick {
+                self.haptic_accum %= tick;
+                self.haptic_queue.push((data.hand, HapticEvent::PlayspaceTick));
             }
 
             let before_pose = data.pose;
@@ -285,6 +318,8 @@ impl PlayspaceMover {
                         hand_pose: hand_pos,
                     });
                     log::info!("Start space drag");
+                    self.haptic_accum = 0.0;
+                    self.haptic_queue.push((i, HapticEvent::PlayspaceStart));
                     return;
                 }
             }

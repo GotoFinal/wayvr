@@ -333,7 +333,15 @@
 		"GRAB_STICK_SCALE_SPEED": "Grab resize speed (stick)",
 		"GRAB_STICK_SCALE_SPEED_HELP": "Stick left/right while grabbing resizes the window.\nNegative inverts. 0 = off",
 		"SPACE_CONTROLS_ONLY_WHEN_HIDDEN": "Playspace drag/rotate only while overlays are hidden",
-		"SPACE_CONTROLS_ONLY_WHEN_HIDDEN_HELP": "Lets the same buttons (e.g. trackpad presses)\nclick windows while overlays are shown.\nPlayspace reset is not affected"
+		"SPACE_CONTROLS_ONLY_WHEN_HIDDEN_HELP": "Lets the same buttons (e.g. trackpad presses)\nclick windows while overlays are shown.\nPlayspace reset is not affected",
+		"HAPTICS_ENABLED": "Controller vibration",
+		"HAPTICS_ENABLED_HELP": "Short pulses for key presses, clicks, grabs and\nplayspace moves. Per-event values: haptics_events in config",
+		"HAPTICS_STRENGTH": "Vibration strength",
+		"HAPTICS_STRENGTH_HELP": "Multiplier for every pulse's strength",
+		"HAPTICS_DURATION": "Vibration length",
+		"HAPTICS_DURATION_HELP": "Multiplier for every pulse's duration",
+		"HAPTICS_FREQUENCY": "Vibration frequency (Hz)",
+		"HAPTICS_FREQUENCY_HELP": "0 = driver default (200 Hz on Index via Monado).\nVery low values are not felt."
 	},
 	"APPLICATION_LAUNCHER": "Application launcher",
 	"APPLICATION_STARTED": "Application started",

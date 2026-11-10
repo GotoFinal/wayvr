@@ -209,6 +209,11 @@ impl State {
 			options_checkbox(par.mp, c, SettingType::FocusFollowsMouseMode)?;
 			options_checkbox(par.mp, c, SettingType::MiddleGrabsSingle)?;
 			options_checkbox(par.mp, c, SettingType::AllowSliding)?;
+			// fork: controller haptics
+			options_checkbox(par.mp, c, SettingType::HapticsEnabled)?;
+			options_slider(par.mp, c, SettingType::HapticsStrength, 0.0, 3.0, 0.1)?;
+			options_slider(par.mp, c, SettingType::HapticsDuration, 0.25, 4.0, 0.25)?;
+			options_slider(par.mp, c, SettingType::HapticsFrequency, 0.0, 320.0, 10.0)?;
 			// fork: XSOverlay-style grab
 			options_checkbox(par.mp, c, SettingType::GrabFollowRotation)?;
 			options_slider(par.mp, c, SettingType::GrabPositionDamping, 0.0, 50.0, 1.0)?;

@@ -268,6 +268,60 @@ const fn def_click_freeze_time_ms() -> i32 {
 	300
 }
 
+/// One haptic pulse: strength 0..1 (before `haptics_strength`), duration in milliseconds
+/// (before `haptics_duration`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct HapticPulse {
+	pub strength: f32,
+	pub duration_ms: f32,
+}
+
+const fn pulse(strength: f32, duration_ms: f32) -> HapticPulse {
+	HapticPulse { strength, duration_ms }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct HapticEventsConfig {
+	/// Pointer moves onto a button in WayVR's panels (keyboard, watch, dashboard).
+	pub hover: HapticPulse,
+	/// Key pressed on the on-screen keyboard.
+	pub key_press: HapticPulse,
+	/// Click (any button) on a screen, window or panel.
+	pub click: HapticPulse,
+	/// Window / panel grabbed.
+	pub grab: HapticPulse,
+	/// Window / panel released.
+	pub release: HapticPulse,
+	/// Playspace drag / rotation started.
+	pub playspace_start: HapticPulse,
+	/// Playspace drag / rotation ended.
+	pub playspace_end: HapticPulse,
+	/// Light tick while moving the playspace, every `playspace_tick_distance` / `_angle`.
+	pub playspace_tick: HapticPulse,
+	/// Meters of playspace drag per tick.
+	pub playspace_tick_distance: f32,
+	/// Degrees of playspace rotation per tick.
+	pub playspace_tick_angle: f32,
+}
+
+impl Default for HapticEventsConfig {
+	fn default() -> Self {
+		Self {
+			hover: pulse(0.15, 8.0),
+			key_press: pulse(0.35, 15.0),
+			click: pulse(0.3, 12.0),
+			grab: pulse(0.45, 25.0),
+			release: pulse(0.3, 15.0),
+			playspace_start: pulse(0.5, 30.0),
+			playspace_end: pulse(0.35, 20.0),
+			playspace_tick: pulse(0.15, 6.0),
+			playspace_tick_distance: 0.1,
+			playspace_tick_angle: 10.0,
+		}
+	}
+}
+
 const fn def_true() -> bool {
 	true
 }
@@ -429,6 +483,26 @@ pub struct GeneralConfig {
 
 	#[serde(default = "def_true")]
 	pub allow_sliding: bool,
+
+	/// Controller vibration for overlay interactions (key presses, clicks, grabs, playspace).
+	#[serde(default = "def_true")]
+	pub haptics_enabled: bool,
+
+	/// Multiplier for the strength of every haptic pulse.
+	#[serde(default = "def_one")]
+	pub haptics_strength: f32,
+
+	/// Multiplier for the duration of every haptic pulse.
+	#[serde(default = "def_one")]
+	pub haptics_duration: f32,
+
+	/// Vibration frequency in Hz. 0 = runtime/driver default (Monado's Lighthouse driver: 200 Hz).
+	#[serde(default)]
+	pub haptics_frequency: f32,
+
+	/// Per-event pulses. A strength of 0 disables that event.
+	#[serde(default)]
+	pub haptics_events: HapticEventsConfig,
 
 	/// Playspace drag / rotate (all bindings of those actions) don't start while the overlay set is
 	/// shown, so the same buttons can click overlays. Playspace reset is not affected.
@@ -671,6 +745,10 @@ pub enum SettingType {
 	GrabStickDistanceSpeed,
 	GrabStickScaleSpeed,
 	GridOpacity,
+	HapticsDuration,
+	HapticsEnabled,
+	HapticsFrequency,
+	HapticsStrength,
 	HandsfreeAltTab,
 	HandsfreePointer,
 	InputCaptureMethod,
@@ -732,6 +810,7 @@ impl SettingType {
 			Self::EnableWatch => SettingVarRef::Bool(&mut config.enable_watch),
 			Self::FocusFollowsMouseMode => SettingVarRef::Bool(&mut config.focus_follows_mouse_mode),
 			Self::GrabFollowRotation => SettingVarRef::Bool(&mut config.grab_follow_rotation),
+			Self::HapticsEnabled => SettingVarRef::Bool(&mut config.haptics_enabled),
 			Self::ShowGrabHelp => SettingVarRef::Bool(&mut config.show_grab_help),
 			Self::InvertScrollDirectionX => SettingVarRef::Bool(&mut config.invert_scroll_direction_x),
 			Self::InvertScrollDirectionY => SettingVarRef::Bool(&mut config.invert_scroll_direction_y),
@@ -759,6 +838,9 @@ impl SettingType {
 			Self::DefaultOpacity => SettingVarRef::F32(&mut config.default_opacity),
 			Self::DefaultOverlayScale => SettingVarRef::F32(&mut config.default_overlay_scale),
 			Self::GrabPositionDamping => SettingVarRef::F32(&mut config.grab_position_damping),
+			Self::HapticsDuration => SettingVarRef::F32(&mut config.haptics_duration),
+			Self::HapticsFrequency => SettingVarRef::F32(&mut config.haptics_frequency),
+			Self::HapticsStrength => SettingVarRef::F32(&mut config.haptics_strength),
 			Self::GrabRotationDamping => SettingVarRef::F32(&mut config.grab_rotation_damping),
 			Self::GrabScaleGestureSpeed => SettingVarRef::F32(&mut config.grab_scale_gesture_speed),
 			Self::GrabStickDistanceSpeed => SettingVarRef::F32(&mut config.grab_stick_distance_speed),
@@ -844,4 +926,18 @@ pub enum SettingVar {
 	Bool(bool),
 	I32(i32),
 	F32(f32),
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn haptic_events_partial_override_keeps_defaults() {
+		let c: HapticEventsConfig =
+			serde_json5::from_str("{ key_press: { strength: 0.8, duration_ms: 20 }, playspace_tick_angle: 5 }").unwrap();
+		assert_eq!(c.key_press, HapticPulse { strength: 0.8, duration_ms: 20.0 });
+		assert_eq!(c.playspace_tick_angle, 5.0);
+		assert_eq!(c.grab, HapticEventsConfig::default().grab);
+	}
 }

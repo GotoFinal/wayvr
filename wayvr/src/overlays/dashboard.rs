@@ -35,7 +35,7 @@ use libmonado::{ClientLogic, DeviceLogic};
 use crate::{
     RESTART, RUNNING,
     backend::{
-        input::{Haptics, HoverResult, PointerHit, PointerMode},
+        input::{HapticEvent, Haptics, HoverResult, PointerHit, PointerMode},
         task::{GlobalChange, OverlayTask, PlayspaceTask, TaskType, ToggleMode},
         wayvr::{
             process::{KillSignal, ProcessHandle},
@@ -227,7 +227,7 @@ impl OverlayBackend for DashFrontend {
         self.push_event(&e);
     }
 
-    fn on_hover(&mut self, _app: &mut AppState, hit: &PointerHit) -> HoverResult {
+    fn on_hover(&mut self, app: &mut AppState, hit: &PointerHit) -> HoverResult {
         let e = &WguiEvent::MouseMotion(MouseMotionEvent {
             pos: hit.uv * self.inner.layout.content_size,
             device: DeviceBitmask::from_index(hit.pointer),
@@ -243,11 +243,8 @@ impl OverlayBackend for DashFrontend {
                 .inner
                 .layout
                 .check_toggle_haptics_triggered()
-                .then_some(Haptics {
-                    intensity: 0.1,
-                    duration: 0.01,
-                    frequency: 5.0,
-                }),
+                .then(|| Haptics::for_event(&app.session.config, HapticEvent::Hover))
+                .flatten(),
         }
     }
 

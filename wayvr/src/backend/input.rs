@@ -431,8 +431,66 @@ pub struct PointerHit {
 #[derive(Clone, Copy)]
 pub struct Haptics {
     pub intensity: f32,
+    /// seconds
     pub duration: f32,
+    /// Hz, 0 = runtime default
     pub frequency: f32,
+}
+
+/// Overlay interactions that can vibrate the controller (see `haptics_*` config).
+#[derive(Clone, Copy, Debug)]
+pub enum HapticEvent {
+    Hover,
+    KeyPress,
+    Click,
+    Grab,
+    Release,
+    PlayspaceStart,
+    PlayspaceEnd,
+    PlayspaceTick,
+}
+
+impl Haptics {
+    /// The configured pulse for `event`, or None if haptics or that event are off.
+    pub fn for_event(config: &wlx_common::config::GeneralConfig, event: HapticEvent) -> Option<Self> {
+        if !config.haptics_enabled {
+            return None;
+        }
+        let e = &config.haptics_events;
+        let pulse = match event {
+            HapticEvent::Hover => e.hover,
+            HapticEvent::KeyPress => e.key_press,
+            HapticEvent::Click => e.click,
+            HapticEvent::Grab => e.grab,
+            HapticEvent::Release => e.release,
+            HapticEvent::PlayspaceStart => e.playspace_start,
+            HapticEvent::PlayspaceEnd => e.playspace_end,
+            HapticEvent::PlayspaceTick => e.playspace_tick,
+        };
+        let intensity = (pulse.strength * config.haptics_strength).clamp(0.0, 1.0);
+        let duration = pulse.duration_ms * config.haptics_duration / 1000.0;
+        (intensity > 0.0 && duration > 0.0).then_some(Self {
+            intensity,
+            duration,
+            frequency: config.haptics_frequency.max(0.0),
+        })
+    }
+
+    /// The stronger of two optional pulses.
+    pub fn stronger(a: Option<Self>, b: Option<Self>) -> Option<Self> {
+        match (a, b) {
+            (Some(a), Some(b)) => Some(if b.intensity > a.intensity { b } else { a }),
+            (a, b) => a.or(b),
+        }
+    }
+}
+
+/// Queue a haptic pulse on `pointer` (sent with the next interaction update).
+pub fn queue_haptics(app: &mut AppState, pointer: usize, event: HapticEvent) {
+    let pulse = Haptics::for_event(&app.session.config, event);
+    if let Some(p) = app.input_state.pointers.get_mut(pointer) {
+        p.pending_haptics = Haptics::stronger(p.pending_haptics, pulse);
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -576,7 +634,7 @@ where
     }
 
     let hovered_id = pointer.interaction.hovered_id.take();
-    let (Some((mut hit, raw_hit)), haptics) = get_nearest_hit(idx, overlays, app) else {
+    let (Some((mut hit, raw_hit)), mut haptics) = get_nearest_hit(idx, overlays, app) else {
         if let Some(wvr_server) = app.wvr_server.as_mut() {
             wvr_server.clear_dnd_focus(idx);
         }
@@ -670,11 +728,10 @@ where
         log::debug!("Hand {}: grabbed {}", hit.pointer, hovered.config.name);
         return (
             Some((hit, raw_hit)),
-            Some(Haptics {
-                intensity: 0.25,
-                duration: 0.1,
-                frequency: 0.1,
-            }),
+            Haptics::stronger(
+                Haptics::for_event(&app.session.config, HapticEvent::Grab),
+                pending_haptics,
+            ),
         );
     }
 
@@ -687,6 +744,13 @@ where
         if hovered.config.category == OverlayCategory::Keyboard {
             pointer.interaction.kbd_block_activated = true;
         }
+        let click_event = if hovered.config.category == OverlayCategory::Keyboard {
+            HapticEvent::KeyPress
+        } else {
+            HapticEvent::Click
+        };
+        let click_haptics = Haptics::for_event(&app.session.config, click_event);
+        haptics = Haptics::stronger(haptics, click_haptics);
         update_focus(app, hovered.config.input_focus);
         hovered.config.backend.on_pointer(app, &hit, true);
     } else if !pointer.now.click && pointer.before.click {
@@ -700,7 +764,7 @@ where
         }
     }
 
-    (Some((hit, raw_hit)), haptics.or(pending_haptics))
+    (Some((hit, raw_hit)), Haptics::stronger(haptics, pending_haptics))
 }
 
 fn handle_no_hit<O>(
@@ -1064,6 +1128,7 @@ fn handle_grabbed<O>(idx: usize, overlay: &mut OverlayWindowData<O>, app: &mut A
 where
     O: Default,
 {
+    let release_haptics = Haptics::for_event(&app.session.config, HapticEvent::Release);
     let pointer = &mut app.input_state.pointers[idx];
     let Some(grab_data) = pointer.interaction.grabbed.as_mut() else {
         log::error!("Grabbed overlay does not exist");
@@ -1151,6 +1216,7 @@ where
     } else {
         // not now.grab
         pointer.interaction.grabbed = None;
+        pointer.pending_haptics = Haptics::stronger(pointer.pending_haptics, release_haptics);
         if grab_anchor {
             app.anchor_grabbed = false;
         } else {

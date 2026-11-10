@@ -2,7 +2,7 @@ use super::timer::GuiTimer;
 use crate::{
     app_misc,
     backend::{
-        input::{Haptics, HoverResult, PointerHit, PointerMode},
+        input::{HapticEvent, Haptics, HoverResult, PointerHit, PointerMode},
         task::{ModifyPanelCommand, OverlayTask, SpawnPos, TaskType},
     },
     overlays::custom::create_custom,
@@ -434,11 +434,8 @@ impl<S: 'static> OverlayBackend for GuiPanel<S> {
             haptics: self
                 .layout
                 .check_toggle_haptics_triggered()
-                .then_some(Haptics {
-                    intensity: 0.1,
-                    duration: 0.01,
-                    frequency: 5.0,
-                }),
+                .then(|| Haptics::for_event(&app.session.config, HapticEvent::Hover))
+                .flatten(),
         }
     }
 

@@ -70,14 +70,17 @@ impl OpenXrInputSource {
 
         let duration_nanos = f64::from(haptics.duration) * 1_000_000_000.0;
 
-        let _ = action.apply_feedback(
+        match action.apply_feedback(
             &xr.session,
             xr::Path::NULL,
             &xr::HapticVibration::new()
                 .amplitude(haptics.intensity)
                 .frequency(haptics.frequency)
                 .duration(xr::Duration::from_nanos(duration_nanos as _)),
-        );
+        ) {
+            Ok(()) => {}
+            Err(e) => log::warn!("haptics: apply_feedback failed: {e}"),
+        }
     }
 
     pub fn update(&mut self, xr: &XrState, app: &mut AppState) -> anyhow::Result<()> {

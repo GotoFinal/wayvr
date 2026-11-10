@@ -105,6 +105,26 @@
 ## How fast to drag when the space drag feature is activated
 #space_drag_multiplier: 1.0
 
+## Controller vibration for key presses, clicks, grabs and playspace moves (OpenXR).
+#haptics_enabled: true
+## Multipliers for every pulse's strength and duration.
+#haptics_strength: 1.0
+#haptics_duration: 1.0
+## Vibration frequency in Hz, 0 = driver default (Monado Lighthouse: 200 Hz).
+#haptics_frequency: 0.0
+## Per-event pulses: strength 0..1 (0 disables the event), duration in ms.
+#haptics_events:
+#  hover:           { strength: 0.15, duration_ms: 8 }
+#  key_press:       { strength: 0.35, duration_ms: 15 }
+#  click:           { strength: 0.3,  duration_ms: 12 }
+#  grab:            { strength: 0.45, duration_ms: 25 }
+#  release:         { strength: 0.3,  duration_ms: 15 }
+#  playspace_start: { strength: 0.5,  duration_ms: 30 }
+#  playspace_end:   { strength: 0.35, duration_ms: 20 }
+#  playspace_tick:  { strength: 0.15, duration_ms: 6 }
+#  playspace_tick_distance: 0.1   # meters of drag per tick
+#  playspace_tick_angle: 10.0     # degrees of rotation per tick
+
 ## Playspace drag / rotate don't start while overlays are shown (show_hide), so the same
 ## buttons can click overlays. Playspace reset is not affected.
 #space_controls_only_when_hidden: false
