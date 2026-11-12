@@ -104,6 +104,8 @@ pub fn create_screens_x11pw(app: &mut AppState) -> anyhow::Result<ScreenCreateDa
         let meta = ScreenMeta {
             name: m.name.clone(),
             native_handle: 0,
+            logical_pos: vec2(m.monitor.x() as f32, m.monitor.y() as f32),
+            logical_size: vec2(m.monitor.width() as f32, m.monitor.height() as f32),
         };
 
         screens.push((meta, window_config));
@@ -160,6 +162,8 @@ pub fn create_screens_xshm(app: &mut AppState) -> anyhow::Result<ScreenCreateDat
             let meta = ScreenMeta {
                 name: s.name.clone(),
                 native_handle: 0,
+                logical_pos: vec2(s.monitor.x() as f32, s.monitor.y() as f32),
+                logical_size: vec2(size.0 as f32, size.1 as f32),
             };
 
             (meta, window_data)

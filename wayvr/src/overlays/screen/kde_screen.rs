@@ -4,7 +4,10 @@
 //! but without the "Screen Sharing Requested" dialog and its per-app restore tokens. Everything
 //! after the PipeWire node is the regular [`ScreenBackend`].
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use glam::{Affine2, Vec2, vec2};
 use wlx_capture::{frame::Transform, pipewire::capture::PipewireCapture, wayland::WlxOutput};
@@ -26,13 +29,27 @@ use crate::{
     },
 };
 
+/// Attributes carried over to the next capture when the stream has to be opened again.
+const KEPT_ATTRIBS: &[BackendAttrib] = &[
+    BackendAttrib::Stereo,
+    BackendAttrib::StereoFullFrame,
+    BackendAttrib::StereoAdjustMouse,
+    BackendAttrib::MouseTransform,
+];
+
+const RETRY_MIN: Duration = Duration::from_millis(500);
+const RETRY_MAX: Duration = Duration::from_secs(30);
+
 pub struct KwinScreenBackend {
     name: Arc<str>,
-    stream: KwinStream,
+    /// None once the stream is gone: KWin closes it when the output goes away (disabled in the
+    /// display settings, monitor power cycled) and a new one is needed when it is back.
+    stream: Option<KwinStream>,
     screen: Option<ScreenBackend>,
     logical_pos: Vec2,
     logical_size: Vec2,
-    failed: bool,
+    retry_at: Instant,
+    retry_delay: Duration,
     /// Attributes set (e.g. by layout restore) before the stream was ready.
     pending_attribs: Vec<BackendAttribValue>,
 }
@@ -41,21 +58,62 @@ impl KwinScreenBackend {
     pub fn new(output: &WlxOutput, stream: KwinStream) -> Self {
         Self {
             name: output.name.clone(),
-            stream,
+            stream: Some(stream),
             screen: None,
             logical_pos: vec2(output.logical_pos.0 as f32, output.logical_pos.1 as f32),
             logical_size: vec2(output.logical_size.0 as f32, output.logical_size.1 as f32),
-            failed: false,
+            retry_at: Instant::now(),
+            retry_delay: RETRY_MIN,
             pending_attribs: Vec::new(),
         }
     }
 
-    fn ensure_capture(&mut self, app: &mut AppState) -> bool {
-        if self.screen.is_some() {
-            return true;
+    /// The stream is gone: stop showing the screen, ask for a new stream once the output is back.
+    fn stream_lost(&mut self, state: &KwinStreamState) {
+        self.stream = None;
+        if let Some(screen) = self.screen.take() {
+            self.pending_attribs = KEPT_ATTRIBS
+                .iter()
+                .filter_map(|a| screen.get_attrib(*a))
+                .collect();
+            self.retry_delay = RETRY_MIN;
+            log::info!("{}: KWin screen stream ended ({state:?})", self.name);
+        } else {
+            // Never got a picture: KWin refuses, don't ask in a tight loop.
+            self.retry_delay = (self.retry_delay * 2).min(RETRY_MAX);
+            log::error!(
+                "{}: KWin screen stream unavailable ({state:?}). Set capture_method to a \
+                 PipeWire option other than Auto to use the portal instead.",
+                self.name
+            );
         }
-        match self.stream.state() {
+        self.retry_at = Instant::now() + self.retry_delay;
+    }
+
+    fn reopen_stream(&mut self, app: &AppState) {
+        let now = Instant::now();
+        if now < self.retry_at {
+            return;
+        }
+        self.retry_at = now + self.retry_delay;
+        // None while KWin has no output with this name.
+        self.stream = app
+            .kwin
+            .as_ref()
+            .and_then(|kwin| kwin.stream_output(&self.name, true));
+        if self.stream.is_some() {
+            log::info!("{}: asked KWin for a new screen stream", self.name);
+        }
+    }
+
+    fn ensure_capture(&mut self, app: &mut AppState) -> bool {
+        let Some(state) = self.stream.as_ref().map(KwinStream::state) else {
+            self.reopen_stream(app);
+            return false;
+        };
+        match state {
             KwinStreamState::Pending => false,
+            KwinStreamState::Created(_) if self.screen.is_some() => true,
             KwinStreamState::Created(node_id) => {
                 log::info!("{}: KWin screen stream ready, PipeWire node {node_id}", self.name);
                 let capture = new_wlx_capture!(app, PipewireCapture::new(self.name.clone(), node_id));
@@ -65,8 +123,14 @@ impl KwinScreenBackend {
                     CaptureType::PipeWire,
                     capture,
                 );
+                // the output may have moved since this backend was created
+                if let Some(meta) = app.screens.iter().find(|s| s.name == self.name) {
+                    self.logical_pos = meta.logical_pos;
+                    self.logical_size = meta.logical_size;
+                }
                 screen.logical_pos = self.logical_pos;
                 screen.logical_size = self.logical_size;
+                self.retry_delay = RETRY_MIN;
                 screen.apply_mouse_transform_with_override(Transform::Undefined);
                 for value in self.pending_attribs.drain(..) {
                     screen.set_attrib(app, value);
@@ -75,14 +139,7 @@ impl KwinScreenBackend {
                 true
             }
             state @ (KwinStreamState::Failed(_) | KwinStreamState::Closed) => {
-                if !self.failed {
-                    self.failed = true;
-                    log::error!(
-                        "{}: KWin screen stream unavailable ({state:?}). Set capture_method to a \
-                         PipeWire option other than Auto to use the portal instead.",
-                        self.name
-                    );
-                }
+                self.stream_lost(&state);
                 false
             }
         }

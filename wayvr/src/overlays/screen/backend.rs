@@ -94,6 +94,21 @@ impl ScreenBackend {
         }
     }
 
+    /// The output may have moved or changed size since this backend was created.
+    fn sync_geometry(&mut self, app: &AppState) {
+        let Some(screen) = app.screens.iter().find(|s| s.name == self.name) else {
+            return; // not a screen (mirror, window)
+        };
+        if screen.logical_pos == self.logical_pos && screen.logical_size == self.logical_size {
+            return;
+        }
+        self.logical_pos = screen.logical_pos;
+        self.logical_size = screen.logical_size;
+        self.apply_mouse_transform_with_override(mouse_transform_to_transform(
+            self.mouse_transform_override,
+        ));
+    }
+
     pub(super) fn apply_mouse_transform_with_override(&mut self, transform: Transform) {
         let mut size = self.logical_size;
         let pos = self.logical_pos;
@@ -307,6 +322,7 @@ impl OverlayBackend for ScreenBackend {
             && (!app.session.config.focus_follows_mouse_mode
                 || app.input_state.pointers[hit.pointer].now.move_mouse)
         {
+            self.sync_geometry(app);
             let pos = self.mouse_transform.transform_point2(hit.uv);
             app.hid_provider
                 .inner
@@ -340,6 +356,7 @@ impl OverlayBackend for ScreenBackend {
         if !pressed || !can_move() {
             return;
         }
+        self.sync_geometry(app);
         let pos = self.mouse_transform.transform_point2(hit.uv);
         app.hid_provider
             .inner

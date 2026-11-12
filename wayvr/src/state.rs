@@ -1,5 +1,5 @@
 use crate::backend::RunParams;
-use glam::Affine3A;
+use glam::{Affine3A, Vec2};
 use idmap::IdMap;
 use serde::{Deserialize, Serialize};
 use smallvec::{SmallVec, smallvec};
@@ -95,6 +95,10 @@ pub struct AppState {
 
     #[cfg(feature = "wayland")]
     pub kwin: Option<crate::subsystem::kwin::KwinManager>,
+
+    /// Kept after startup to follow output changes (see `overlays::screen::wl::sync_outputs`).
+    #[cfg(feature = "wayland")]
+    pub wl_outputs: Option<wlx_capture::wayland::WlxClient>,
 
     pub delta_time: f32,
 }
@@ -270,6 +274,8 @@ impl AppState {
 
             #[cfg(feature = "wayland")]
             kwin,
+            #[cfg(feature = "wayland")]
+            wl_outputs: None,
 
             delta_time: 1.0 / 120.0,
             session,
@@ -312,6 +318,9 @@ impl AppState {
     pub fn tick(&mut self) {
         while self.executor.try_tick() {}
         self.dbus.tick();
+
+        #[cfg(feature = "wayland")]
+        crate::overlays::screen::wl::sync_outputs(self);
 
         for event in self.notifications.drain_pending(&self.session) {
             match event {
@@ -378,6 +387,9 @@ pub struct ScreenMeta {
     pub name: Arc<str>,
     #[allow(dead_code)]
     pub native_handle: u32,
+    /// Where the screen is on the desktop right now; screen overlays map the pointer with this.
+    pub logical_pos: Vec2,
+    pub logical_size: Vec2,
 }
 
 #[cfg(feature = "pipewire")]

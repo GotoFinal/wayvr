@@ -21,7 +21,7 @@ use wayland_client::{
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_output::{self, WlOutput},
-        wl_registry::WlRegistry,
+        wl_registry::{self, WlRegistry},
     },
 };
 use wayland_protocols_plasma::{
@@ -81,8 +81,9 @@ struct WindowEntry {
 #[derive(Default)]
 pub struct KwinShared {
     windows: HashMap<Arc<str>, WindowEntry>,
-    /// wl_output connector name (e.g. "DP-3") → output bound on our connection.
-    outputs: HashMap<Arc<str>, WlOutput>,
+    /// wl_output connector name (e.g. "DP-3") → its registry id and the output bound on our
+    /// connection. Outputs come and go (disabled in the display settings, monitor power cycled).
+    outputs: HashMap<Arc<str>, (u32, WlOutput)>,
     next_seq: u64,
     dead: bool,
 }
@@ -153,7 +154,7 @@ impl KwinManager {
         };
 
         // Outputs, for whole-screen streams. Names arrive with wl_output v4 `name`.
-        // (Hotplug is not handled; WayVR does not handle screen changes at runtime either.)
+        // Outputs that appear later are bound from the registry events.
         let output_globals: Vec<(u32, u32)> = globals.contents().with_list(|list| {
             list.iter()
                 .filter(|g| g.interface == WlOutput::interface().name)
@@ -165,7 +166,7 @@ impl KwinManager {
                 log::warn!("wl_output v{version} has no name; KWin screen streams disabled for it");
                 continue;
             }
-            let _: WlOutput = globals.registry().bind(name, 4, &qh, ());
+            let _: WlOutput = globals.registry().bind(name, 4, &qh, name);
         }
 
         // Populate the initial window list (window_with_uuid → get_window_by_uuid → properties).
@@ -255,7 +256,7 @@ impl KwinManager {
     /// Request a PipeWire stream of a whole output by connector name (e.g. "DP-3").
     /// None if KWin did not tell us about an output with that name.
     pub fn stream_output(&self, name: &str, embed_cursor: bool) -> Option<KwinStream> {
-        let output = lock(&self.shared).outputs.get(name)?.clone();
+        let output = lock(&self.shared).outputs.get(name)?.1.clone();
         let state = Arc::new(Mutex::new(KwinStreamState::Pending));
         let proxy = self.screencast.stream_output(
             &output,
@@ -280,17 +281,19 @@ const fn pointer_mode(embed_cursor: bool) -> u32 {
     }
 }
 
-impl Dispatch<WlOutput, ()> for KwinDispatch {
+impl Dispatch<WlOutput, u32> for KwinDispatch {
     fn event(
         state: &mut Self,
         proxy: &WlOutput,
         event: wl_output::Event,
-        _: &(),
+        global: &u32,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let wl_output::Event::Name { name } = event {
-            lock(&state.shared).outputs.insert(name.into(), proxy.clone());
+            lock(&state.shared)
+                .outputs
+                .insert(name.into(), (*global, proxy.clone()));
         }
     }
 }
@@ -301,13 +304,31 @@ pub struct KwinDispatch {
 
 impl Dispatch<WlRegistry, GlobalListContents> for KwinDispatch {
     fn event(
-        _: &mut Self,
-        _: &WlRegistry,
-        _: <WlRegistry as Proxy>::Event,
+        state: &mut Self,
+        registry: &WlRegistry,
+        event: <WlRegistry as Proxy>::Event,
         _: &GlobalListContents,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
     ) {
+        match event {
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } if interface == WlOutput::interface().name && version >= 4 => {
+                let _: WlOutput = registry.bind(name, 4, qh, name);
+            }
+            wl_registry::Event::GlobalRemove { name } => {
+                lock(&state.shared).outputs.retain(|_, (global, output)| {
+                    if *global == name {
+                        output.release();
+                    }
+                    *global != name
+                });
+            }
+            _ => {}
+        }
     }
 }
 

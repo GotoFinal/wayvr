@@ -237,6 +237,8 @@ impl Dispatch<ZxdgOutputV1, u32> for WlxClient {
             zxdg_output_v1::Event::Name { name } => {
                 if let Some(output) = state.outputs.get_mut(*data) {
                     output.name = name.into();
+                    // Arrives after the logical size; a new output can't be used before it.
+                    state.events.push_back(OutputChangeEvent::Create(*data));
                 }
             }
             zxdg_output_v1::Event::LogicalPosition { x, y } => {

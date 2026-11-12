@@ -81,10 +81,9 @@ pub fn create_screens(app: &mut AppState) -> anyhow::Result<(ScreenCreateData, D
     {
         if let Some(mut wl) = wlx_capture::wayland::WlxClient::new() {
             log::info!("Wayland detected.");
-            return Ok((
-                wl::create_screens_wayland(&mut wl, app)?,
-                DesktopBackend::Wayland,
-            ));
+            let data = wl::create_screens_wayland(&mut wl, app)?;
+            app.wl_outputs = Some(wl);
+            return Ok((data, DesktopBackend::Wayland));
         }
         log::info!("Wayland not detected, assuming X11.");
     }
