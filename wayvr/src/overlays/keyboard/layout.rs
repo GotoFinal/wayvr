@@ -6,9 +6,40 @@ use serde::{Deserialize, Serialize};
 use wlx_common::keyboard::KeyboardModel;
 
 use crate::subsystem::hid::{
-    ALTGR, DEFAULT_XKB_MODEL, KEYS_TO_MODS, KeyModifier, KeyType, NUM_LOCK, SHIFT, VirtualKey,
+    ALTGR, CAPS_LOCK, DEFAULT_XKB_MODEL, KEYS_TO_MODS, KeyModifier, KeyType, NUM_LOCK, SHIFT, VirtualKey,
     XkbKeymap, get_key_type,
 };
+
+/// Modifiers that change what a key types (and so its labels).
+pub(super) const LABEL_MODS: [KeyModifier; 3] = [SHIFT, CAPS_LOCK, ALTGR];
+
+/// Index into [`KeyData::typed`] for the label-relevant part of `mods`.
+pub(super) fn typed_index(mods: KeyModifier) -> usize {
+    LABEL_MODS
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| mods & **m != 0)
+        .map(|(i, _)| 1 << i)
+        .sum()
+}
+
+/// What `vk` types for every combination of [`LABEL_MODS`].
+fn typed_table(keymap: &XkbKeymap, vk: VirtualKey) -> Box<[String; 8]> {
+    Box::new(std::array::from_fn(|i| {
+        let mods = LABEL_MODS
+            .iter()
+            .enumerate()
+            .filter(|(b, _)| i & (1 << b) != 0)
+            .fold(0, |acc, (_, m)| acc | m);
+        let s = keymap.label_for_key(vk, mods);
+        // Tab, Return, Space... type nothing worth showing
+        if s.chars().all(|c| c.is_control() || c.is_whitespace()) {
+            String::new()
+        } else {
+            s
+        }
+    }))
+}
 
 use super::KeyButtonData;
 
@@ -177,6 +208,7 @@ impl Layout {
     ) -> Option<KeyData> {
         let key = self.main_layout[row][col].as_ref()?;
         let mut label = Vec::with_capacity(3);
+        let mut typed = None;
         let mut cap_type = KeyCapType::Letter;
         let button_state: KeyButtonData;
         let has_altgr = has_altgr && self.altgr_labels == AltGrLabels::Always;
@@ -184,6 +216,7 @@ impl Layout {
         if key.starts_with("LAYOUT_TOGGLE") {
             return Some(KeyData {
                 label: self.label_for_key(key),
+                typed: None,
                 button_state: KeyButtonData::LayoutToggle,
                 cap_type: KeyCapType::Other,
             });
@@ -198,6 +231,7 @@ impl Layout {
                 .map_or("Layout", |m| m.get_layout_code().as_ref());
             return Some(KeyData {
                 label: vec![layout_name.into()],
+                typed: None,
                 button_state,
                 cap_type: KeyCapType::Other,
             });
@@ -205,6 +239,9 @@ impl Layout {
 
         if let Ok(vk) = VirtualKey::from_str(key) {
             if let Some(keymap) = keymap.as_ref() {
+                if matches!(get_key_type(vk), KeyType::Symbol) {
+                    typed = Some(typed_table(keymap, vk));
+                }
                 match get_key_type(vk) {
                     KeyType::Symbol if altgr_view => {
                         // AltGr view: only the (allowed) AltGr characters
@@ -312,6 +349,7 @@ impl Layout {
 
         Some(KeyData {
             label,
+            typed,
             button_state,
             cap_type,
         })
@@ -400,6 +438,8 @@ fn key_events_for_macro(macro_verbs: &Vec<String>) -> Vec<(VirtualKey, bool)> {
 
 pub(super) struct KeyData {
     pub(super) label: Vec<String>,
+    /// What the key types per [`typed_index`] (keys that type characters, with a keymap).
+    pub(super) typed: Option<Box<[String; 8]>>,
     pub(super) button_state: KeyButtonData,
     pub(super) cap_type: KeyCapType,
 }
@@ -422,4 +462,35 @@ pub enum KeyCapType {
     SymbolAltGr,
     /// Label has text in the center, e.g. Home
     Other,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::overlays::keyboard::label_shows;
+
+    #[test]
+    fn typed_table_pl() {
+        let keymap = XkbKeymap::from_model_layout_variant(DEFAULT_XKB_MODEL, "pl", "").unwrap();
+        let a = typed_table(&keymap, VirtualKey::A);
+        assert_eq!(a[typed_index(0)], "a");
+        assert_eq!(a[typed_index(SHIFT)], "A");
+        assert_eq!(a[typed_index(CAPS_LOCK)], "A");
+        assert_eq!(a[typed_index(SHIFT | CAPS_LOCK)], "a");
+        assert_eq!(a[typed_index(ALTGR)], "ą");
+        assert_eq!(a[typed_index(ALTGR | SHIFT)], "Ą");
+        let n1 = typed_table(&keymap, VirtualKey::N1);
+        assert_eq!(n1[typed_index(0)], "1");
+        assert_eq!(n1[typed_index(SHIFT)], "!");
+        assert_eq!(n1[typed_index(CAPS_LOCK)], "1");
+        assert_eq!(typed_table(&keymap, VirtualKey::Tab)[0], "");
+    }
+
+    #[test]
+    fn label_matching() {
+        assert!(label_shows("A", "a"));
+        assert!(label_shows("!", "!"));
+        assert!(!label_shows("1", "!"));
+        assert!(!label_shows("", ""));
+    }
 }

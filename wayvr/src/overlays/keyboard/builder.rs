@@ -1,4 +1,4 @@
-use std::{rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use crate::{
     app_misc,
@@ -6,9 +6,9 @@ use crate::{
         panel::{GuiPanel, NewGuiPanelParams, apply_custom_command},
         timer::GuiTimer,
     },
-    overlays::keyboard::{ChildWidget, alt_modifier_to_key},
+    overlays::keyboard::{ChildWidget, LiveLabel, LiveLabels, alt_modifier_to_key, label_shows},
     state::AppState,
-    subsystem::hid::XkbKeymap,
+    subsystem::hid::{KeyModifier, XkbKeymap},
     windowing::backend::OverlayEventData,
 };
 use anyhow::Context;
@@ -19,6 +19,7 @@ use wgui::{
     assets::AssetPathRef,
     color::{WguiColor, WguiColorName},
     event::{self, CallbackMetadata, EventListenerKind},
+    i18n::Translation,
     layout::{LayoutUpdateParams, WidgetID},
     log::LogErr,
     palette::WguiColorPalette,
@@ -147,20 +148,31 @@ pub(super) fn create_keyboard_panel(
             params.insert("height", key_height.to_string());
 
             let mut label = key.label.into_iter();
-            label.next().and_then(|s| params.insert("text", s));
+            let text = label.next();
+            let (text_shift, text_altgr) = match key.cap_type {
+                KeyCapType::LetterAltGr => (None, label.next()),
+                KeyCapType::Symbol => (label.next(), None),
+                KeyCapType::SymbolAltGr => (label.next(), label.next()),
+                _ => (None, None),
+            };
 
-            match key.cap_type {
-                KeyCapType::LetterAltGr => {
-                    label.next().and_then(|s| params.insert("text_altgr", s));
+            // with no modifiers, letters show the case they type
+            let typed0 = key.typed.as_ref().map(|t| t[0].clone());
+            let base_text = |orig: &Option<String>| -> Option<String> {
+                let orig = orig.as_ref()?;
+                Some(match &typed0 {
+                    Some(typed) if label_shows(orig, typed) => typed.clone(),
+                    _ => orig.clone(),
+                })
+            };
+            for (name, orig) in [
+                ("text", &text),
+                ("text_shift", &text_shift),
+                ("text_altgr", &text_altgr),
+            ] {
+                if let Some(s) = base_text(orig) {
+                    params.insert(name, s);
                 }
-                KeyCapType::Symbol => {
-                    label.next().and_then(|s| params.insert("text_shift", s));
-                }
-                KeyCapType::SymbolAltGr => {
-                    label.next().and_then(|s| params.insert("text_shift", s));
-                    label.next().and_then(|s| params.insert("text_altgr", s));
-                }
-                _ => {}
             }
 
             let template_key = format!("Key{:?}", key.cap_type);
@@ -174,6 +186,45 @@ pub(super) fn create_keyboard_panel(
 
             if let Ok(widget_id) = panel.parser_state.get_widget_id(&my_id) {
                 let (labels, sprites) = find_children(&panel, widget_id);
+
+                let live = key.typed.map(|typed| {
+                    let mut live_labels = SmallVec::new();
+                    for (suffix, orig) in [
+                        ("text", &text),
+                        ("shift", &text_shift),
+                        ("altgr", &text_altgr),
+                    ] {
+                        let (Some(orig_text), Some(base)) = (orig.clone(), base_text(orig)) else {
+                            continue;
+                        };
+                        let Ok(id) = panel.parser_state.get_widget_id(&format!("{my_id}-{suffix}"))
+                        else {
+                            continue;
+                        };
+                        let Some(color) = labels
+                            .iter()
+                            .find(|c| c.id == id)
+                            .map(|c| c.base_color.get())
+                        else {
+                            continue;
+                        };
+                        live_labels.push(LiveLabel {
+                            id,
+                            orig: orig_text,
+                            base,
+                            color,
+                        });
+                    }
+                    LiveLabels {
+                        typed,
+                        labels: live_labels,
+                        hint: panel
+                            .parser_state
+                            .get_widget_id(&format!("{my_id}-hint"))
+                            .ok(),
+                        shown: Cell::new(0),
+                    }
+                });
 
                 let key_state = {
                     let rect = panel
@@ -191,8 +242,10 @@ pub(super) fn create_keyboard_panel(
                         cur_border_color: rect.params.border_color.into(),
                         border: rect.params.border,
                         drawn_state: false.into(),
+                        hovered: false.into(),
                         labels,
                         sprites,
+                        live,
                     })
                 };
 
@@ -205,6 +258,7 @@ pub(super) fn create_keyboard_panel(
                         let k = key_state.clone();
                         move |common, data, _app, _state| {
                             common.alterables.trigger_haptics();
+                            k.hovered.set(true);
                             on_enter_anim(k.clone(), common, data, width_mul);
                             Ok(EventResult::Pass)
                         }
@@ -217,6 +271,7 @@ pub(super) fn create_keyboard_panel(
                         let k = key_state.clone();
                         move |common, data, _app, _state| {
                             common.alterables.trigger_haptics();
+                            k.hovered.set(false);
                             on_leave_anim(k.clone(), common, data, width_mul);
                             Ok(EventResult::Pass)
                         }
@@ -251,6 +306,20 @@ pub(super) fn create_keyboard_panel(
                         }
                     }),
                 );
+
+                if key_state.live.is_some() {
+                    panel.add_event_listener(
+                        widget_id,
+                        EventListenerKind::InternalStateChange,
+                        Box::new({
+                            let k = key_state.clone();
+                            move |common, _data, _app, state| {
+                                update_live_labels(&k, common, state.modifiers);
+                                Ok(EventResult::Pass)
+                            }
+                        }),
+                    );
+                }
 
                 if let Some(modifier) = my_modifier {
                     panel.add_event_listener(
@@ -354,7 +423,7 @@ pub(super) fn create_keyboard_panel(
 fn find_children<S>(
     panel: &GuiPanel<S>,
     widget_id: WidgetID,
-) -> (SmallVec<[ChildWidget; 3]>, SmallVec<[ChildWidget; 1]>) {
+) -> (SmallVec<[ChildWidget; 4]>, SmallVec<[ChildWidget; 1]>) {
     let mut labels = smallvec![];
     let mut sprites = smallvec![];
 
@@ -367,17 +436,66 @@ fn find_children<S>(
         if let Some(widget) = panel.layout.state.widgets.get_as::<WidgetSprite>(child) {
             sprites.push(ChildWidget {
                 id: child,
-                base_color: widget.get_color(),
+                base_color: widget.get_color().into(),
             });
         } else if let Some(widget) = panel.layout.state.widgets.get_as::<WidgetLabel>(child) {
             labels.push(ChildWidget {
                 id: child,
-                base_color: widget.get_color(),
+                base_color: widget.get_color().into(),
             });
         }
     }
 
     (labels, sprites)
+}
+
+/// the label of the character a key will type, while Shift / Caps Lock / AltGr is on
+const TYPED_COLOR: WguiColor = WguiColorName::Primary.to_wgui_color();
+/// its other labels meanwhile
+const UNTYPED_COLOR: WguiColor = WguiColorName::OnBackgroundVariant.to_wgui_color();
+
+/// Show what the key types with `mods`: letters switch case, the label of the typed
+/// character is highlighted (keys with several labels), and a typed character no label
+/// shows goes in the corner.
+fn update_live_labels(k: &KeyState, common: &mut event::CallbackDataCommon, mods: KeyModifier) {
+    let Some(live) = &k.live else {
+        return;
+    };
+    let idx = layout::typed_index(mods);
+    if live.shown.replace(idx) == idx {
+        return;
+    }
+
+    let typed = &live.typed[idx];
+    let matched = live.labels.iter().position(|l| label_shows(&l.orig, typed));
+    let highlight = idx != 0 && live.labels.iter().filter(|l| !l.orig.is_empty()).count() > 1;
+
+    for (i, l) in live.labels.iter().enumerate() {
+        let is_typed = matched == Some(i);
+        let text = if is_typed { typed } else { &l.base };
+        let color = match (highlight, is_typed) {
+            (false, _) => l.color,
+            (true, true) => TYPED_COLOR,
+            (true, false) => UNTYPED_COLOR,
+        };
+        if let Some(child) = k.labels.iter().find(|c| c.id == l.id) {
+            child.base_color.set(color);
+        }
+        if let Some(mut widget) = common.state.widgets.get_as::<WidgetLabel>(l.id) {
+            widget.set_text(common, Translation::from_raw_text(text.as_str()));
+            if !k.hovered.get() {
+                widget.set_color(common, color, true);
+            }
+        }
+    }
+
+    if let Some(hint) = live.hint
+        && let Some(mut widget) = common.state.widgets.get_as::<WidgetLabel>(hint)
+    {
+        let text = if idx != 0 && matched.is_none() { typed.as_str() } else { "" };
+        widget.set_text(common, Translation::from_raw_text(text));
+    }
+    common.alterables.mark_redraw();
 }
 
 const BUTTON_HOVER_SCALE: f32 = 0.1;
@@ -434,6 +552,7 @@ fn on_enter_anim(
                 let color =
                     child
                         .base_color
+                        .get()
                         .lerp(&common.globals().palette, &HOVER_TEXT_COLOR, data.pos);
                 widget.set_color(common, color, true);
             }
@@ -447,6 +566,7 @@ fn on_enter_anim(
                 let color =
                     child
                         .base_color
+                        .get()
                         .lerp(&common.globals().palette, &HOVER_TEXT_COLOR, data.pos);
                 widget.set_color(common, color);
             }
@@ -474,7 +594,7 @@ fn on_leave_anim(
             set_anim_color(&common.globals().palette, &key_state, rect, 1.0 - data.pos);
 
             for child in &key_state.labels {
-                let color = child.base_color.lerp(
+                let color = child.base_color.get().lerp(
                     &common.globals().palette,
                     &HOVER_TEXT_COLOR,
                     1.0 - data.pos,
@@ -488,7 +608,7 @@ fn on_leave_anim(
             }
 
             for child in &key_state.sprites {
-                let color = child.base_color.lerp(
+                let color = child.base_color.get().lerp(
                     &common.globals().palette,
                     &HOVER_TEXT_COLOR,
                     1.0 - data.pos,

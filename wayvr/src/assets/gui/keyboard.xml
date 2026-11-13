@@ -9,6 +9,12 @@
     border_color="outline" border="2" round="6" color="background" color2="background_variant" gradient="vertical"
     align_items="center" justify_content="center" />
 
+  <!-- Corner for a character the key types with the held modifiers that none of its labels shows. -->
+  <macro name="key_hint_div"
+    position="absolute" width="100%" height="100%" padding="3"
+    flex_direction="row" justify_content="flex_end" align_items="flex_start"
+  />
+
   <macro name="keycap_div"
     width="${width}" height="${height}" min_width="${width}" min_height="${height}" max_width="${width}" max_height="${height}"
   />
@@ -38,7 +44,10 @@
   <template name="KeyLetter">
     <div macro="keycap_div">
       <rectangle id="${id}" macro="keycap_rect">
-        <label text="${text}" size="~text_size" />
+        <label id="${id}-text" text="${text}" size="~text_size" />
+        <div macro="key_hint_div">
+          <label id="${id}-hint" color="primary" text="" size="13" />
+        </div>
       </rectangle>
     </div>
   </template>
@@ -48,8 +57,11 @@
   <template name="KeyLetterAltGr">
     <div macro="keycap_div">
       <rectangle id="${id}" macro="keycap_rect" gap="3">
-        <label text="${text}" size="~text_size" />
-        <label color="on_background_variant" text="${text_altgr}" size="~text_size" />
+        <label id="${id}-text" text="${text}" size="~text_size" />
+        <label id="${id}-altgr" color="on_background_variant" text="${text_altgr}" size="~text_size" />
+        <div macro="key_hint_div">
+          <label id="${id}-hint" color="primary" text="" size="13" />
+        </div>
       </rectangle>
     </div>
   </template>
@@ -59,8 +71,11 @@
   <template name="KeySymbol">
     <div macro="keycap_div">
       <rectangle id="${id}" macro="keycap_rect" gap="3">
-        <label color="on_background_variant" text="${text_shift}" size="~text_size" />
-        <label text="${text}" size="~text_size" />
+        <label id="${id}-shift" color="on_background_variant" text="${text_shift}" size="~text_size" />
+        <label id="${id}-text" text="${text}" size="~text_size" />
+        <div macro="key_hint_div">
+          <label id="${id}-hint" color="primary" text="" size="13" />
+        </div>
       </rectangle>
     </div>
   </template>
@@ -71,14 +86,17 @@
     <div macro="keycap_div">
       <rectangle id="${id}" macro="keycap_rect" flex_direction="row" flex_wrap="wrap" padding="4">
         <div width="50%" height="50%" align_items="center" justify_content="center">
-          <label color="on_background_variant" text="${text_shift}" size="~text_size" />
+          <label id="${id}-shift" color="on_background_variant" text="${text_shift}" size="~text_size" />
         </div>
         <div width="50%" height="50%" align_items="center" justify_content="center" />
         <div width="50%" height="50%" align_items="center" justify_content="center">
-          <label text="${text}" size="~text_size" />
+          <label id="${id}-text" text="${text}" size="~text_size" />
         </div>
         <div width="50%" height="50%" align_items="center" justify_content="center">
-          <label color="on_background_variant" text="${text_altgr}" size="~text_size" />
+          <label id="${id}-altgr" color="on_background_variant" text="${text_altgr}" size="~text_size" />
+        </div>
+        <div macro="key_hint_div">
+          <label id="${id}-hint" color="primary" text="" size="13" />
         </div>
       </rectangle>
     </div>

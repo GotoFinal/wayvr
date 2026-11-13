@@ -252,11 +252,21 @@ impl KeyboardBackend {
             None => self.add_view(keymap.as_ref(), want_alt_grid, want_altgr, app)?,
         };
         self.internal_switch_keymap(new_key);
+        self.activate_panel(app)?;
+        Ok(true)
+    }
+
+    /// Init the active panel if new and show the current modifiers on it.
+    fn activate_panel(&mut self, app: &mut AppState) -> anyhow::Result<()> {
         let panel = self.panel();
         if !panel.initialized {
             panel.init(app)?;
         }
-        Ok(true)
+        panel.push_event(
+            app,
+            &wgui::event::Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 }),
+        );
+        Ok(())
     }
 
     fn switch_keymap(&mut self, keymap: &XkbKeymap, app: &mut AppState) -> anyhow::Result<bool> {
@@ -488,11 +498,8 @@ impl OverlayBackend for KeyboardBackend {
                 .inspect_err(|e| log::warn!("{e:?}"))
                 .unwrap_or(false)
             {
-                let panel = self.panel();
-                if !panel.initialized {
-                    panel.init(app)?;
-                }
-                return Ok(match panel.should_render(app)? {
+                self.activate_panel(app)?;
+                return Ok(match self.panel().should_render(app)? {
                     ShouldRender::Should | ShouldRender::Can => ShouldRender::Should,
                     ShouldRender::Unable => ShouldRender::Unable,
                 });
@@ -508,11 +515,8 @@ impl OverlayBackend for KeyboardBackend {
                 .inspect_err(|e| log::warn!("{e:?}"))
                 .unwrap_or(false)
             {
-                let panel = self.panel();
-                if !panel.initialized {
-                    panel.init(app)?;
-                }
-                return Ok(match panel.should_render(app)? {
+                self.activate_panel(app)?;
+                return Ok(match self.panel().should_render(app)? {
                     ShouldRender::Should | ShouldRender::Can => ShouldRender::Should,
                     ShouldRender::Unable => ShouldRender::Unable,
                 });
@@ -634,7 +638,37 @@ fn play_key_click(app: &mut AppState) {
 
 struct ChildWidget {
     id: WidgetID,
-    base_color: WguiColor,
+    /// color when not hovered (changes with [`LiveLabels`])
+    base_color: Cell<WguiColor>,
+}
+
+/// One label of a key whose text/highlight follows Shift, Caps Lock and AltGr.
+struct LiveLabel {
+    id: WidgetID,
+    /// text from the keymap/layout, matched against what the key types
+    orig: String,
+    /// text with no modifiers (letters in the case they type)
+    base: String,
+    color: WguiColor,
+}
+
+/// Labels of a key that types characters, updated when the modifiers change.
+struct LiveLabels {
+    /// what the key types, per [`layout::typed_index`]
+    typed: Box<[String; 8]>,
+    labels: SmallVec<[LiveLabel; 3]>,
+    /// shows a typed character none of the labels has
+    hint: Option<WidgetID>,
+    /// [`layout::typed_index`] the labels show
+    shown: Cell<usize>,
+}
+
+/// `label` shows `typed`: equal, or the same letter in another case.
+fn label_shows(label: &str, typed: &str) -> bool {
+    !typed.is_empty()
+        && (label == typed
+            || (label.chars().any(char::is_alphabetic)
+                && label.to_lowercase() == typed.to_lowercase()))
 }
 
 struct KeyState {
@@ -645,8 +679,10 @@ struct KeyState {
     cur_border_color: Cell<WguiColor>,
     border: f32,
     drawn_state: Cell<bool>,
-    labels: SmallVec<[ChildWidget; 3]>,
+    hovered: Cell<bool>,
+    labels: SmallVec<[ChildWidget; 4]>,
     sprites: SmallVec<[ChildWidget; 1]>,
+    live: Option<LiveLabels>,
 }
 
 #[derive(Debug)]
