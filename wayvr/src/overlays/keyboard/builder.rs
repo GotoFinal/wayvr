@@ -456,7 +456,7 @@ const UNTYPED_COLOR: WguiColor = WguiColorName::OnBackgroundVariant.to_wgui_colo
 
 /// Show what the key types with `mods`: letters switch case, the label of the typed
 /// character is highlighted (keys with several labels), and a typed character no label
-/// shows goes in the corner.
+/// shows goes in the corner, or full size in the main label when the key has no labels.
 fn update_live_labels(k: &KeyState, common: &mut event::CallbackDataCommon, mods: KeyModifier) {
     let Some(live) = &k.live else {
         return;
@@ -468,12 +468,17 @@ fn update_live_labels(k: &KeyState, common: &mut event::CallbackDataCommon, mods
 
     let typed = &live.typed[idx];
     let matched = live.labels.iter().position(|l| label_shows(&l.orig, typed));
-    let highlight = idx != 0 && live.labels.iter().filter(|l| !l.orig.is_empty()).count() > 1;
+    let shown_labels = live.labels.iter().filter(|l| !l.orig.is_empty()).count();
+    let highlight = idx != 0 && shown_labels > 1;
+    // a key with no labels shows the typed character full size in its main label
+    let slot = (idx != 0 && matched.is_none() && !typed.is_empty() && shown_labels == 0)
+        .then_some(0)
+        .filter(|_| !live.labels.is_empty());
 
     for (i, l) in live.labels.iter().enumerate() {
-        let is_typed = matched == Some(i);
+        let is_typed = matched == Some(i) || slot == Some(i);
         let text = if is_typed { typed } else { &l.base };
-        let color = match (highlight, is_typed) {
+        let color = match (highlight || slot.is_some(), is_typed) {
             (false, _) => l.color,
             (true, true) => TYPED_COLOR,
             (true, false) => UNTYPED_COLOR,
@@ -492,7 +497,11 @@ fn update_live_labels(k: &KeyState, common: &mut event::CallbackDataCommon, mods
     if let Some(hint) = live.hint
         && let Some(mut widget) = common.state.widgets.get_as::<WidgetLabel>(hint)
     {
-        let text = if idx != 0 && matched.is_none() { typed.as_str() } else { "" };
+        let text = if idx != 0 && matched.is_none() && slot.is_none() {
+            typed.as_str()
+        } else {
+            ""
+        };
         widget.set_text(common, Translation::from_raw_text(text));
     }
     common.alterables.mark_redraw();
