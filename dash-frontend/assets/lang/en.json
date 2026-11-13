@@ -97,7 +97,8 @@
 				"CLICK_MIDDLE": "Middle click",
 				"SPACE_ROTATE_FREE": "Playspace rotate (all axes)",
 				"VOLUME_UP": "Volume up",
-				"VOLUME_DOWN": "Volume down"
+				"VOLUME_DOWN": "Volume down",
+				"SPACE_RESET_ROTATION": "Playspace reset rotation"
 			},
 			"LEFT": "Left",
 			"RIGHT": "Right",

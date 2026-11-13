@@ -136,6 +136,8 @@ pub enum XrBindingAction {
 	/// Playspace rotation on all axes, regardless of the `space_rotate_unlocked` setting.
 	SpaceRotateFree,
 	SpaceReset,
+	/// Playspace rotation back to the saved center's, around the head; position kept.
+	SpaceResetRotation,
 	ClickModifierRight,
 	ClickModifierMiddle,
 	AltClick,

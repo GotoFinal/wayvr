@@ -112,6 +112,13 @@ impl PlayspaceMover {
                 }
                 return;
             }
+            if pointer.now.space_reset_rotation {
+                if !pointer.before.space_reset_rotation {
+                    log::info!("Space reset rotation");
+                    self.reset_rotation(app, overlays);
+                }
+                return;
+            }
         }
 
         if let Some(mut data) = self.rotate.take() {
@@ -487,6 +494,54 @@ impl PlayspaceMover {
 
         if !app.session.config.space_drag_affects_world {
             let after = offset;
+            playspace_common::shift_world(overlays, &mut app.anchor, &before, &after);
+        }
+    }
+
+    /// Rotation back to the saved center's, around the head: the head keeps its place in the
+    /// world, only the turn (and any free-axis tilt) is undone.
+    pub fn reset_rotation(
+        &mut self,
+        app: &mut AppState,
+        overlays: &mut OverlayWindowManager<OpenXrOverlayData>,
+    ) {
+        let Some(monado) = &mut app.monado_state else {
+            return;
+        };
+
+        if self.drag.is_some() {
+            log::info!("Space drag interrupted by rotation reset");
+            self.drag = None;
+        }
+        if self.rotate.is_some() {
+            log::info!("Space rotate interrupted by rotation reset");
+            self.rotate = None;
+        }
+
+        let Ok(before) = monado
+            .ipc
+            .get_reference_space_offset(ReferenceSpaceType::Stage)
+            .inspect_err(|e| log::warn!("Could not reset rotation due to libmonado error: {e:?}"))
+            .map(|p| offset_transform(&p))
+        else {
+            return;
+        };
+
+        let center_rot = Quat::from_affine3(&self.playspace_state.openxr_space_center).normalize();
+        let center_rot = if center_rot.is_finite() {
+            center_rot
+        } else {
+            Quat::IDENTITY
+        };
+
+        let hmd = app.input_state.hmd.translation;
+        let hmd_world = before.transform_point3a(hmd);
+        let mut after = Affine3A::from_quat(center_rot);
+        after.translation = hmd_world - after.transform_vector3a(hmd);
+
+        apply_offset(after, &mut monado.ipc);
+
+        if !app.session.config.space_drag_affects_world {
             playspace_common::shift_world(overlays, &mut app.anchor, &before, &after);
         }
     }

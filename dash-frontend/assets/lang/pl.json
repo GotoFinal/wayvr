@@ -91,7 +91,8 @@
 				"CLICK_MODIFIER_RIGHT": "Modyfikator prawego kliknięcia",
 				"CLICK_MODIFIER_MIDDLE": "Modyfikator środkowego przycisku myszy",
 				"MOVE_MOUSE": "Przesuń mysz (jeśli domyślnie wyłączona)",
-				"SCROLL": "Przewijanie*"
+				"SCROLL": "Przewijanie*",
+				"SPACE_RESET_ROTATION": "Reset obrotu przestrzeni gry"
 			},
 			"LEFT": "Lewy",
 			"RIGHT": "Prawy",

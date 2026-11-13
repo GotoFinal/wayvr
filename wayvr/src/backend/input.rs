@@ -315,6 +315,13 @@ fn debug_print_hand(hand: &Pointer) {
         if hand.now.space_reset != hand.before.space_reset {
             log::debug!("Hand {}: space_reset {}", hand.idx, hand.now.space_reset);
         }
+        if hand.now.space_reset_rotation != hand.before.space_reset_rotation {
+            log::debug!(
+                "Hand {}: space_reset_rotation {}",
+                hand.idx,
+                hand.now.space_reset_rotation
+            );
+        }
         if hand.now.click_modifier_right != hand.before.click_modifier_right {
             log::debug!(
                 "Hand {}: click_modifier_right {}",
@@ -412,6 +419,7 @@ pub struct PointerState {
     pub space_rotate: bool,
     pub space_rotate_free: bool,
     pub space_reset: bool,
+    pub space_reset_rotation: bool,
     pub click_modifier_right: bool,
     pub click_modifier_middle: bool,
     pub move_mouse: bool,

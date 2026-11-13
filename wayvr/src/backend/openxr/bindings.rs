@@ -483,6 +483,7 @@ impl BindingEngine {
                 XrBindingAction::SpaceRotate => now.space_rotate = true,
                 XrBindingAction::SpaceRotateFree => now.space_rotate_free = true,
                 XrBindingAction::SpaceReset => now.space_reset = true,
+                XrBindingAction::SpaceResetRotation => now.space_reset_rotation = true,
                 XrBindingAction::ClickModifierRight => now.click_modifier_right = true,
                 XrBindingAction::ClickModifierMiddle => now.click_modifier_middle = true,
                 XrBindingAction::AltClick => now.alt_click = true,
