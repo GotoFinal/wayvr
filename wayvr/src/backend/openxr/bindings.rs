@@ -67,8 +67,9 @@ struct RtInput {
     invert: bool,
     /// raw (non-inverted) state last frame, for hysteresis
     held: bool,
-    /// 1D/2D value read by `scroll` instead of being a condition
-    is_scroll_value: bool,
+    /// 1D/2D value read by the action (see `XrBindingAction::reads_value`) instead of being a
+    /// condition
+    is_value: bool,
 }
 
 struct RtBinding {
@@ -219,15 +220,15 @@ impl BindingEngine {
             return Ok(None);
         }
         let mut inputs = Vec::with_capacity(b.inputs.len());
-        let mut have_scroll_value = false;
+        let mut have_value = false;
         for input in &b.inputs {
             let kind = xr_path_kind(&input.path);
-            let is_scroll_value = b.action == XrBindingAction::Scroll
-                && !have_scroll_value
+            let is_value = b.action.reads_value()
+                && !have_value
                 && input.region.is_none()
                 && !input.invert
                 && kind != XrPathKind::Bool;
-            have_scroll_value |= is_scroll_value;
+            have_value |= is_value;
             let source = match (
                 self.sources.iter().position(|s| s.path == input.path),
                 action_set,
@@ -253,11 +254,14 @@ impl BindingEngine {
                     .map(|r| (r, input.deadzone.unwrap_or(r.default_deadzone()))),
                 invert: input.invert,
                 held: false,
-                is_scroll_value,
+                is_value,
             });
         }
-        if b.action == XrBindingAction::Scroll && !have_scroll_value {
-            log::warn!("{profile_name}: scroll binding without an analog/2D input, ignored");
+        if b.action.reads_value() && !have_value {
+            log::warn!(
+                "{profile_name}: {:?} binding without an analog/2D input, ignored",
+                b.action
+            );
             return Ok(None);
         }
         Ok(Some(RtBinding {
@@ -410,21 +414,21 @@ impl BindingEngine {
         Ok(())
     }
 
-    /// Evaluate the bindings of `hand` into `now` (fields are OR-ed, scroll takes the largest).
+    /// Evaluate the bindings of `hand` into `now` (fields are OR-ed, values take the largest).
     pub fn evaluate(&mut self, hand: XrBindingHand, now: &mut PointerState) {
         let current = self.current_profiles;
         for b in self.bindings.iter_mut().filter(|b| b.hand == hand) {
             let profile_active = b.profile != xr::Path::NULL && current.contains(&b.profile);
             let mut all = profile_active && !b.disabled;
-            let mut scroll = Vec2::ZERO;
+            let mut value = Vec2::ZERO;
 
             for input in &mut b.inputs {
                 let v = self.values[input.source];
-                if input.is_scroll_value {
+                if input.is_value {
                     if !v.active {
                         all = false;
                     }
-                    scroll = scroll_value(input.kind, &self.sources[input.source].path, v);
+                    value = input_value(input.kind, &self.sources[input.source].path, v);
                     continue;
                 }
                 let raw = v.active && input_raw_state(input, v);
@@ -470,11 +474,11 @@ impl BindingEngine {
                 }
                 XrBindingAction::Grab => now.grab = true,
                 XrBindingAction::Scroll => {
-                    if scroll.x.abs() > now.scroll_x.abs() {
-                        now.scroll_x = scroll.x;
+                    if value.x.abs() > now.scroll_x.abs() {
+                        now.scroll_x = value.x;
                     }
-                    if scroll.y.abs() > now.scroll_y.abs() {
-                        now.scroll_y = scroll.y;
+                    if value.y.abs() > now.scroll_y.abs() {
+                        now.scroll_y = value.y;
                     }
                 }
                 XrBindingAction::ShowHide => now.show_hide = true,
@@ -484,6 +488,9 @@ impl BindingEngine {
                 XrBindingAction::SpaceRotateFree => now.space_rotate_free = true,
                 XrBindingAction::SpaceReset => now.space_reset = true,
                 XrBindingAction::SpaceResetRotation => now.space_reset_rotation = true,
+                XrBindingAction::SpaceFly => {
+                    now.space_fly = now.space_fly.max(value.length().min(1.0));
+                }
                 XrBindingAction::ClickModifierRight => now.click_modifier_right = true,
                 XrBindingAction::ClickModifierMiddle => now.click_modifier_middle = true,
                 XrBindingAction::AltClick => now.alt_click = true,
@@ -511,7 +518,7 @@ fn input_raw_state(input: &RtInput, v: SourceValue) -> bool {
     }
 }
 
-fn scroll_value(kind: XrPathKind, path: &str, v: SourceValue) -> Vec2 {
+fn input_value(kind: XrPathKind, path: &str, v: SourceValue) -> Vec2 {
     match kind {
         XrPathKind::Vec2 => v.v,
         _ if path.ends_with("/x") => Vec2::new(v.f, 0.0),

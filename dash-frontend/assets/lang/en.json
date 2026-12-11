@@ -98,7 +98,8 @@
 				"SPACE_ROTATE_FREE": "Playspace rotate (all axes)",
 				"VOLUME_UP": "Volume up",
 				"VOLUME_DOWN": "Volume down",
-				"SPACE_RESET_ROTATION": "Playspace reset rotation"
+				"SPACE_RESET_ROTATION": "Playspace reset rotation",
+				"SPACE_FLY": "Fly while rotating playspace (analog)"
 			},
 			"LEFT": "Left",
 			"RIGHT": "Right",
@@ -294,6 +295,10 @@
 		"ROTATIONS": "HMD rotations",
 		"SESSION_TIME": "Session time",
 		"STATISTICS": "Statistics",
+		"SPACE_ROTATE_STICK": "Thumbstick turns the playspace during all-axes rotate",
+		"SPACE_ROTATE_STICK_SPEED": "Thumbstick turn speed (°/s)",
+		"SPACE_FLY_SPEED": "Fly speed while rotating (m/s)",
+		"SPACE_FLY_TILT": "Fly direction tilt down (°)",
 		"TROUBLESHOOTING": "Troubleshooting",
 		"UI_GRADIENT_INTENSITY": "UI Gradient intensity",
 		"UPRIGHT_SCREEN_FIX": "Upright screen fix",

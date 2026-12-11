@@ -97,6 +97,7 @@ impl OverlayWindowData<OpenXrOverlayData> {
                 .backend
                 .frame_meta()
                 .map_or_default(|x| x.transform); // contract
+        let (space, transform) = xr.overlay_space(transform);
 
         let aspect_ratio = swapchain.extent[0] as f32 / swapchain.extent[1] as f32;
         let (scale_x, scale_y) = if aspect_ratio < 1.0 {
@@ -148,7 +149,7 @@ impl OverlayWindowData<OpenXrOverlayData> {
                     .pose(posef)
                     .sub_image(sub_image.0)
                     .eye_visibility(sub_image.1)
-                    .space(&xr.stage)
+                    .space(space)
                     .radius(radius)
                     .central_angle(angle)
                     .aspect_ratio(aspect_ratio);
@@ -178,7 +179,7 @@ impl OverlayWindowData<OpenXrOverlayData> {
                     .pose(posef)
                     .sub_image(sub_image.0)
                     .eye_visibility(sub_image.1)
-                    .space(&xr.stage)
+                    .space(space)
                     .size(xr::Extent2Df {
                         width: scale_x,
                         height: scale_y,

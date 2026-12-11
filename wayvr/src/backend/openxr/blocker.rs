@@ -25,7 +25,8 @@ impl InputBlocker {
         self.block_inputs(monado, false, false);
     }
 
-    pub fn update(&mut self, app: &mut AppState) {
+    /// `force_block_inputs`: block the game's inputs regardless of `block_game_input`.
+    pub fn update(&mut self, app: &mut AppState, force_block_inputs: bool) {
         let Some(monado) = &mut app.monado_state else {
             return; // monado not available
         };
@@ -35,7 +36,8 @@ impl InputBlocker {
             .pointers
             .iter()
             .any(|p| p.interaction.should_block_input)
-            && app.session.config.block_game_input;
+            && app.session.config.block_game_input
+            || force_block_inputs;
 
         let should_block_poses = app
             .input_state

@@ -420,6 +420,8 @@ pub struct PointerState {
     pub space_rotate_free: bool,
     pub space_reset: bool,
     pub space_reset_rotation: bool,
+    /// 0..1, how hard the `space_fly` binding's input is pressed
+    pub space_fly: f32,
     pub click_modifier_right: bool,
     pub click_modifier_middle: bool,
     pub move_mouse: bool,

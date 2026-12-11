@@ -1,11 +1,11 @@
-use glam::{Affine3A, Mat3A, Quat, Vec3, Vec3A, vec3a};
+use glam::{Affine3A, Mat3A, Quat, Vec2, Vec3, Vec3A, vec3a};
 use libmonado::{Monado, Pose, ReferenceSpaceType};
 use wgui::log::LogErr;
 use wlx_common::config::GeneralConfig;
 
 use crate::{
     backend::{
-        input::{HapticEvent, Haptics},
+        input::{HapticEvent, Haptics, InputState},
         playspace_common::{self, SpaceGravity, SpaceGravityUpdateParams},
         task::PlayspaceTask,
     },
@@ -13,7 +13,8 @@ use crate::{
     windowing::manager::OverlayWindowManager,
 };
 
-use super::overlay::OpenXrOverlayData;
+use super::{XrState, helpers, overlay::OpenXrOverlayData};
+use openxr as xr;
 
 struct MoverData<T> {
     pose: Affine3A,
@@ -26,13 +27,23 @@ pub(super) struct PlayspaceMover {
     rotate: Option<MoverData<Affine3A>>,
     /// current rotation is free-axis (space_rotate_free binding), regardless of space_rotate_unlocked
     rotate_free: bool,
+    /// the `space_fly` binding was pressed during the current rotation
+    flying: bool,
     /// haptic pulses to send at the start of the next update (pointer index, event)
     haptic_queue: Vec<(usize, HapticEvent)>,
     /// meters dragged / degrees rotated since the last playspace tick pulse
     haptic_accum: f32,
     gravity: SpaceGravity,
     playspace_state: PlayspaceState,
+    /// The stage offset as last set or read here.
+    known_offset: Option<Affine3A>,
+    stage_changed: bool,
+    /// Our LOCAL space seen from the tracking origin. It doesn't move with the stage offset.
+    local_from_root: Option<Affine3A>,
 }
+
+/// Monado hands an offset back with its rotation normalized, which isn't a move.
+const SAME_OFFSET: f32 = 1e-4;
 
 struct SpaceGravityStepResult {
     pose_prev: Affine3A,
@@ -47,11 +58,141 @@ impl PlayspaceMover {
             drag: None,
             rotate: None,
             rotate_free: false,
+            flying: false,
             haptic_queue: Vec::new(),
             haptic_accum: 0.0,
             gravity: SpaceGravity::new(),
             playspace_state: load_playspace_state().unwrap_or_default(),
+            known_offset: None,
+            stage_changed: false,
+            local_from_root: None,
         }
+    }
+
+    /// The runtime says the stage offset changed; it may be another client's move.
+    pub fn stage_changed(&mut self) {
+        self.stage_changed = true;
+    }
+
+    pub fn local_changed(&mut self) {
+        self.local_from_root = None;
+    }
+
+    /// Where the stage is in LOCAL as far as the overlays know: overlays placed with it stay put
+    /// in the room while the stage offset changes, also before we hear of the change.
+    pub fn stage_in_local(&self) -> Option<Affine3A> {
+        Some(self.local_from_root? * self.known_offset?)
+    }
+
+    pub fn measure_local(&mut self, app: &mut AppState, xr: &XrState, time: xr::Time) {
+        if self.local_from_root.is_some() {
+            return;
+        }
+        let Some(monado) = &mut app.monado_state else {
+            return;
+        };
+        let read = || {
+            monado
+                .ipc
+                .get_reference_space_offset(ReferenceSpaceType::Stage)
+                .ok()
+                .map(|p| offset_transform(&p))
+        };
+        let Some(before) = read() else {
+            return;
+        };
+        let Ok(location) = xr.stage.locate(&xr.local, time) else {
+            return;
+        };
+        let valid = xr::SpaceLocationFlags::POSITION_VALID | xr::SpaceLocationFlags::ORIENTATION_VALID;
+        if !location.location_flags.contains(valid) {
+            return;
+        }
+        // The offset may change between reading it and locating the stage: measure again then.
+        let Some(after) = read() else {
+            return;
+        };
+        if !after.abs_diff_eq(before, SAME_OFFSET) {
+            return;
+        }
+        let stage_in_local = helpers::posef_to_transform(&location.pose);
+        self.local_from_root = Some(stage_in_local * before.inverse());
+    }
+
+    /// Another client (such as a NemuriXR replay) moved the playspace: the overlays keep their
+    /// place in the room as they do for our own moves, and a drag or rotation carries on from
+    /// the new offset instead of undoing that move. Comes before the input is read: the head and
+    /// hands are located with the offset known here.
+    pub fn follow_outside_move(
+        &mut self,
+        overlays: &mut OverlayWindowManager<OpenXrOverlayData>,
+        app: &mut AppState,
+    ) {
+        if !std::mem::take(&mut self.stage_changed) && self.known_offset.is_some() {
+            return;
+        }
+        let Some(monado) = &mut app.monado_state else {
+            return;
+        };
+        let Ok(now) = monado
+            .ipc
+            .get_reference_space_offset(ReferenceSpaceType::Stage)
+            .log_err("Could not get reference space offset.")
+            .map(|p| offset_transform(&p))
+        else {
+            return;
+        };
+        let Some(before) = self.known_offset.replace(now) else {
+            return;
+        };
+        if now.abs_diff_eq(before, SAME_OFFSET) {
+            return;
+        }
+        if let Some(data) = self.drag.as_mut() {
+            data.hand_pose = (now * data.pose.inverse()).transform_point3a(data.hand_pose);
+            data.pose = now;
+        }
+        if let Some(data) = self.rotate.as_mut() {
+            data.hand_pose = now * data.pose.inverse() * data.hand_pose;
+            data.pose = now;
+        }
+        // The smoothed pointers go on from where they were in the room.
+        let correction = now.inverse() * before;
+        for pointer in &mut app.input_state.pointers {
+            pointer.pose = correction * pointer.pose;
+        }
+        if !app.session.config.space_drag_affects_world {
+            playspace_common::shift_world(overlays, &mut app.anchor, &before, &now);
+        }
+    }
+
+    fn apply_offset(&mut self, transform: Affine3A, monado: &mut Monado) {
+        let orientation = Quat::from_affine3(&transform).normalize();
+        if !orientation.is_finite() || !transform.translation.is_finite() {
+            // the runtime would hand this on to every app as its pose
+            log::warn!("Not setting a non-finite playspace offset: {transform:?}");
+            return;
+        }
+        let pose = Pose {
+            position: transform.translation.into(),
+            orientation: orientation.into(),
+        };
+        if monado.set_reference_space_offset(ReferenceSpaceType::Stage, pose).is_ok() {
+            self.known_offset = Some(Affine3A::from_rotation_translation(
+                orientation,
+                transform.translation.into(),
+            ));
+        }
+    }
+
+    /// The game gets no input while the thumbsticks can turn the playspace (an all-axes
+    /// rotation held with `space_rotate_stick` on) or after flying started in the current
+    /// rotation, so the stick or trigger doesn't also act in-game. Monado blocks a client's
+    /// inputs all at once, not per input.
+    pub fn blocks_game_input(&self, config: &GeneralConfig) -> bool {
+        self.rotate.is_some()
+            && (self.flying
+                || config.space_rotate_stick && (self.rotate_free || config.space_rotate_unlocked))
     }
 
     pub fn handle_task(
@@ -150,11 +291,30 @@ impl PlayspaceMover {
                 return;
             }
 
+            let all_axes = self.rotate_free || app.session.config.space_rotate_unlocked;
+            let stick_q = if all_axes && app.session.config.space_rotate_stick {
+                stick_turn(
+                    &mut app.input_state,
+                    app.session.config.space_rotate_stick_speed,
+                    app.delta_time,
+                )
+            } else {
+                Quat::IDENTITY
+            };
+            let fly = fly_step(
+                &mut app.input_state,
+                app.session.config.space_fly_speed,
+                app.session.config.space_fly_tilt,
+                app.delta_time,
+            );
+            self.flying |= fly != Vec3A::ZERO;
+
             let new_hand = data.pose * app.input_state.pointers[data.hand].raw_pose;
             let before_pose = data.pose;
 
             let turn = Quat::from_affine3(&(new_hand * data.hand_pose.inverse())).normalize();
             self.haptic_accum += turn.to_axis_angle().1.abs().to_degrees();
+            self.haptic_accum += stick_q.to_axis_angle().1.abs().to_degrees();
             let tick = app.session.config.haptics_events.playspace_tick_angle;
             if tick > 0.0 && self.haptic_accum >= tick {
                 self.haptic_accum %= tick;
@@ -193,6 +353,17 @@ impl PlayspaceMover {
                 data.pose.matrix3 = Mat3A::from_quat(Quat::from_affine3(&data.pose).normalize());
             }
 
+            if stick_q != Quat::IDENTITY || fly != Vec3A::ZERO {
+                // the stick turns around the head, like a free rotation
+                let hmd = app.input_state.hmd.translation;
+                let mut stick_transform = Affine3A::from_quat(stick_q);
+                stick_transform.translation = hmd - stick_transform.transform_vector3a(hmd);
+                // moving the offset by -v moves the player by +v
+                let fly_transform = Affine3A::from_translation((-fly).into());
+                data.pose = data.pose * stick_transform * fly_transform;
+                data.pose.matrix3 = Mat3A::from_quat(Quat::from_affine3(&data.pose).normalize());
+            }
+
             if !data.pose.is_finite() || !new_hand.is_finite() {
                 // a bad hand or head pose this frame: keep the last good offset
                 data.pose = before_pose;
@@ -212,7 +383,7 @@ impl PlayspaceMover {
                 playspace_common::shift_world(overlays, &mut app.anchor, &before_pose, &data.pose);
             }
 
-            apply_offset(data.pose, &mut monado.ipc);
+            self.apply_offset(data.pose, &mut monado.ipc);
             self.rotate = Some(data);
             // drag and rotate can share a button
             return;
@@ -252,6 +423,7 @@ impl PlayspaceMover {
                     hand_pose,
                 });
                 self.rotate_free = free;
+                self.flying = false;
                 self.drag = None;
                 log::info!("Start space rotate (free: {free})");
                 self.haptic_accum = 0.0;
@@ -303,7 +475,7 @@ impl PlayspaceMover {
             }
             data.hand_pose = new_hand;
 
-            apply_offset(data.pose, &mut monado.ipc);
+            self.apply_offset(data.pose, &mut monado.ipc);
             self.drag = Some(data);
         } else {
             // start space drag
@@ -341,7 +513,7 @@ impl PlayspaceMover {
         ) {
             let mut pose = res_step.pose_prev;
             pose.translation += res_step.playspace_offset_delta;
-            apply_offset(pose, &mut monado.ipc);
+            self.apply_offset(pose, &mut monado.ipc);
 
             if !app.session.config.space_drag_affects_world {
                 playspace_common::shift_world(
@@ -445,16 +617,20 @@ impl PlayspaceMover {
             pose.orientation = new_rot.into();
         }
 
-        let _ = monado
+        let after =
+            Affine3A::from_rotation_translation(pose.orientation.into(), pose.position.into());
+        if monado
             .ipc
             .set_reference_space_offset(ReferenceSpaceType::Stage, pose)
-            .inspect_err(|e| log::warn!("Could not recenter due to libmonado error: {e:?}"));
+            .inspect_err(|e| log::warn!("Could not recenter due to libmonado error: {e:?}"))
+            .is_ok()
+        {
+            self.known_offset = Some(after);
+        }
 
         self.gravity.reset();
 
         if !app.session.config.space_drag_affects_world {
-            let after =
-                Affine3A::from_rotation_translation(pose.orientation.into(), pose.position.into());
             playspace_common::shift_world(overlays, anchor, &before, &after);
         }
     }
@@ -490,7 +666,7 @@ impl PlayspaceMover {
 
         self.gravity.reset();
         let offset = self.playspace_state.openxr_space_center;
-        apply_offset(offset, &mut monado.ipc);
+        self.apply_offset(offset, &mut monado.ipc);
 
         if !app.session.config.space_drag_affects_world {
             let after = offset;
@@ -539,7 +715,7 @@ impl PlayspaceMover {
         let mut after = Affine3A::from_quat(center_rot);
         after.translation = hmd_world - after.transform_vector3a(hmd);
 
-        apply_offset(after, &mut monado.ipc);
+        self.apply_offset(after, &mut monado.ipc);
 
         if !app.session.config.space_drag_affects_world {
             playspace_common::shift_world(overlays, &mut app.anchor, &before, &after);
@@ -587,13 +763,16 @@ impl PlayspaceMover {
 
         self.playspace_state.openxr_space_center.translation.y = pose.position.y;
 
-        let _ = monado
-            .ipc
-            .set_reference_space_offset(ReferenceSpaceType::Stage, pose)
-            .inspect_err(|e| log::warn!("Could not fix floor due to libmonado error: {e:?}"));
-
         let after =
             Affine3A::from_rotation_translation(pose.orientation.into(), pose.position.into());
+        if monado
+            .ipc
+            .set_reference_space_offset(ReferenceSpaceType::Stage, pose)
+            .inspect_err(|e| log::warn!("Could not fix floor due to libmonado error: {e:?}"))
+            .is_ok()
+        {
+            self.known_offset = Some(after);
+        }
 
         if !app.session.config.space_drag_affects_world {
             playspace_common::shift_world(overlays, anchor, &before, &after);
@@ -640,16 +819,73 @@ fn offset_transform(pose: &Pose) -> Affine3A {
     Affine3A::from_rotation_translation(rot, if pos.is_finite() { pos } else { Vec3::ZERO })
 }
 
-fn apply_offset(transform: Affine3A, monado: &mut Monado) {
-    let orientation = Quat::from_affine3(&transform).normalize();
-    if !orientation.is_finite() || !transform.translation.is_finite() {
-        // the runtime would hand this on to every app as its pose
-        log::warn!("Not setting a non-finite playspace offset: {transform:?}");
-        return;
+/// The turn the thumbsticks add to an all-axes rotation this frame (`space_rotate_stick`), in the
+/// same space as the hand's turn, around the head's own axes: stick right rolls the view right (as
+/// if tilting the head to the right shoulder), stick up pitches it up. No yaw: the stick turns left /
+/// right in games already, and the hand rotation still yaws. Reads the strongest stick through its scroll value and clears every
+/// pointer's scroll, so overlays don't scroll meanwhile.
+fn stick_turn(input: &mut InputState, speed_deg: f32, dt: f32) -> Quat {
+    const DEADZONE: f32 = 0.15;
+
+    let mut stick = Vec2::ZERO;
+    for p in &mut input.pointers {
+        let v = Vec2::new(p.now.scroll_x, p.now.scroll_y);
+        if v.is_finite() && v.length_squared() > stick.length_squared() {
+            stick = v;
+        }
+        p.now.scroll_x = 0.0;
+        p.now.scroll_y = 0.0;
     }
-    let pose = Pose {
-        position: transform.translation.into(),
-        orientation: orientation.into(),
-    };
-    let _ = monado.set_reference_space_offset(ReferenceSpaceType::Stage, pose);
+    let len = stick.length();
+    if len <= DEADZONE {
+        return Quat::IDENTITY;
+    }
+    let stick = stick / len * ((len.min(1.0) - DEADZONE) / (1.0 - DEADZONE));
+
+    // a stalled frame shouldn't throw the world around
+    let angle = speed_deg.to_radians() * dt.min(0.1);
+    let hmd = &input.hmd;
+    let back = hmd.transform_vector3a(Vec3A::Z).normalize_or_zero();
+    let right = hmd.transform_vector3a(Vec3A::X).normalize_or_zero();
+    if back == Vec3A::ZERO || right == Vec3A::ZERO || !angle.is_finite() {
+        return Quat::IDENTITY;
+    }
+    // The offset turned by q shows the world as if the head had turned by q⁻¹.
+    (Quat::from_axis_angle(back.into(), stick.x * angle)
+        * Quat::from_axis_angle(right.into(), -stick.y * angle))
+    .normalize()
+}
+
+/// How far the `space_fly` bindings move the player this frame, in the space of the pointer poses:
+/// each pointer with a pressed `space_fly` flies where it points. No pointer clicks meanwhile: a
+/// binding's input may be on the other hand than its pointer.
+fn fly_step(input: &mut InputState, speed: f32, tilt_deg: f32, dt: f32) -> Vec3A {
+    const DEADZONE: f32 = 0.05;
+
+    // a stalled frame shouldn't throw the player far
+    let step = speed * dt.min(0.1);
+    if !step.is_finite() {
+        return Vec3A::ZERO;
+    }
+    let forward = Quat::from_rotation_x(-tilt_deg.to_radians()) * Vec3A::NEG_Z;
+    let mut fly = Vec3A::ZERO;
+    let mut pressed = false;
+    for p in &input.pointers {
+        let press = p.now.space_fly;
+        if !press.is_finite() || press <= DEADZONE {
+            continue;
+        }
+        pressed = true;
+        let aim = p
+            .raw_pose
+            .transform_vector3a(forward)
+            .normalize_or_zero();
+        fly += aim * ((press - DEADZONE) / (1.0 - DEADZONE) * step);
+    }
+    if pressed {
+        for p in &mut input.pointers {
+            p.now.click = false;
+        }
+    }
+    if fly.is_finite() { fly } else { Vec3A::ZERO }
 }

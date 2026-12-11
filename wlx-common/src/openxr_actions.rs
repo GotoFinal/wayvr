@@ -138,6 +138,9 @@ pub enum XrBindingAction {
 	SpaceReset,
 	/// Playspace rotation back to the saved center's, around the head; position kept.
 	SpaceResetRotation,
+	/// While a playspace rotation is held: fly where this binding's hand points, faster the further
+	/// its analog input (e.g. the trigger) is pressed.
+	SpaceFly,
 	ClickModifierRight,
 	ClickModifierMiddle,
 	AltClick,
@@ -186,6 +189,14 @@ pub enum XrRegion {
 	East,
 	West,
 	Center,
+}
+
+impl XrBindingAction {
+	/// The binding's first analog / 2D input (no region, not inverted) is a value the action reads,
+	/// not a condition.
+	pub const fn reads_value(self) -> bool {
+		matches!(self, Self::Scroll | Self::SpaceFly)
+	}
 }
 
 impl XrRegion {

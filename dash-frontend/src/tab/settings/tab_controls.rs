@@ -168,6 +168,11 @@ impl State {
 			// openvr can only ever rotate yaw
 			if par.feats.monado {
 				options_checkbox(par.mp, c, SettingType::SpaceRotateUnlocked)?;
+				// fork: thumbstick turn and flying during rotate
+				options_checkbox(par.mp, c, SettingType::SpaceRotateStick)?;
+				options_slider(par.mp, c, SettingType::SpaceRotateStickSpeed, 30.0, 720.0, 10.0)?;
+				options_slider(par.mp, c, SettingType::SpaceFlySpeed, 0.5, 30.0, 0.5)?;
+				options_slider(par.mp, c, SettingType::SpaceFlyTilt, -60.0, 60.0, 5.0)?;
 			}
 
 			// "Gravity" category

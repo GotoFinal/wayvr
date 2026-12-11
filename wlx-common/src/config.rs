@@ -330,6 +330,18 @@ const fn def_one() -> f32 {
 	1.0
 }
 
+const fn def_space_rotate_stick_speed() -> f32 {
+	180.0
+}
+
+const fn def_space_fly_speed() -> f32 {
+	4.0
+}
+
+const fn def_space_fly_tilt() -> f32 {
+	25.0
+}
+
 const fn def_half() -> f32 {
 	0.5
 }
@@ -589,6 +601,27 @@ pub struct GeneralConfig {
 	#[serde(default)]
 	pub space_rotate_unlocked: bool,
 
+	/// While an all-axes playspace rotation is held (space_rotate_free, or space_rotate with
+	/// space_rotate_unlocked), the thumbsticks turn the playspace too, on top of the hand rotation:
+	/// X rolls around the head's forward axis, Y pitches around its right axis (no yaw). The sticks
+	/// don't scroll meanwhile.
+	#[serde(default)]
+	pub space_rotate_stick: bool,
+
+	/// Degrees per second at full thumbstick deflection, for `space_rotate_stick`.
+	#[serde(default = "def_space_rotate_stick_speed")]
+	pub space_rotate_stick_speed: f32,
+
+	/// Meters per second at a full press of the `space_fly` binding (flying while a playspace
+	/// rotation is held).
+	#[serde(default = "def_space_fly_speed")]
+	pub space_fly_speed: f32,
+
+	/// Degrees the `space_fly` direction is tilted down from the pointer's aim ray (the Index's aim
+	/// ray points well above where the controller body points).
+	#[serde(default = "def_space_fly_tilt")]
+	pub space_fly_tilt: f32,
+
 	#[serde(default)]
 	pub space_gravity_enabled: bool,
 
@@ -788,7 +821,11 @@ pub enum SettingType {
 	SpaceGravityFloorHeight,
 	SpaceGravityGravity,
 	SpaceGravityGroundFriction,
+	SpaceRotateStick,
+	SpaceRotateStickSpeed,
 	SpaceRotateUnlocked,
+	SpaceFlySpeed,
+	SpaceFlyTilt,
 	SttProvider,
 	UiAnimationSpeed,
 	UiGradientIntensity,
@@ -832,6 +869,7 @@ impl SettingType {
 			Self::SpaceDragAffectsWorld => SettingVarRef::Bool(&mut config.space_drag_affects_world),
 			Self::SpaceDragUnlocked => SettingVarRef::Bool(&mut config.space_drag_unlocked),
 			Self::SpaceGravityEnabled => SettingVarRef::Bool(&mut config.space_gravity_enabled),
+			Self::SpaceRotateStick => SettingVarRef::Bool(&mut config.space_rotate_stick),
 			Self::SpaceRotateUnlocked => SettingVarRef::Bool(&mut config.space_rotate_unlocked),
 			Self::UprightScreenFix => SettingVarRef::Bool(&mut config.upright_screen_fix),
 			Self::UsePassthrough => SettingVarRef::Bool(&mut config.use_passthrough),
@@ -859,6 +897,9 @@ impl SettingType {
 			Self::SpaceGravityDamping => SettingVarRef::F32(&mut config.space_gravity_damping),
 			Self::SpaceGravityFlingStrength => SettingVarRef::F32(&mut config.space_gravity_fling_strength),
 			Self::SpaceGravityFloorHeight => SettingVarRef::F32(&mut config.space_gravity_floor_height),
+			Self::SpaceRotateStickSpeed => SettingVarRef::F32(&mut config.space_rotate_stick_speed),
+			Self::SpaceFlySpeed => SettingVarRef::F32(&mut config.space_fly_speed),
+			Self::SpaceFlyTilt => SettingVarRef::F32(&mut config.space_fly_tilt),
 			Self::SpaceGravityGravity => SettingVarRef::F32(&mut config.space_gravity_gravity),
 			Self::SpaceGravityGroundFriction => SettingVarRef::F32(&mut config.space_gravity_ground_friction),
 			Self::UiAnimationSpeed => SettingVarRef::F32(&mut config.ui_animation_speed),

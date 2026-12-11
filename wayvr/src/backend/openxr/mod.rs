@@ -61,6 +61,32 @@ struct XrState {
     stage: Arc<xr::Space>,
     view: Arc<xr::Space>,
     extra_exts: ExtraExts,
+    local: Arc<xr::Space>,
+    stage_in_local: Option<Affine3A>,
+}
+
+impl XrState {
+    /// The space an overlay at `transform` (in stage space) is shown in, and its transform there.
+    /// LOCAL doesn't move with the stage offset, so another client's playspace move can't carry
+    /// overlays along before we hear of it and shift them back.
+    fn overlay_space(&self, transform: Affine3A) -> (&xr::Space, Affine3A) {
+        match self.stage_in_local {
+            Some(stage_in_local) => (&self.local, stage_in_local * transform),
+            None => (&self.stage, transform),
+        }
+    }
+
+    /// `space` (the head, a hand) in stage space the way `overlay_space` places
+    /// overlays, so pointers and overlays agree while another client moves the stage.
+    fn locate_in_stage(&self, space: &xr::Space) -> xr::Result<xr::SpaceLocation> {
+        let Some(stage_in_local) = self.stage_in_local else {
+            return space.locate(&self.stage, self.predicted_display_time);
+        };
+        let mut location = space.locate(&self.local, self.predicted_display_time)?;
+        let in_local = helpers::posef_to_transform(&location.pose);
+        location.pose = helpers::transform_to_posef(&(stage_in_local.inverse() * in_local));
+        Ok(location)
+    }
 }
 
 /// XR runtime using our vk device/queue can have submissions in flight after last xrEndFrame/xrReleaseSwapchainImage
@@ -143,6 +169,8 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         session.create_reference_space(xr::ReferenceSpaceType::STAGE, xr::Posef::IDENTITY)?;
 
     let view = session.create_reference_space(xr::ReferenceSpaceType::VIEW, xr::Posef::IDENTITY)?;
+    let local =
+        session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY)?;
 
     let mut xr_state = XrState {
         instance: xr_instance,
@@ -152,6 +180,8 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         stage: Arc::new(stage),
         view: Arc::new(view),
         extra_exts,
+        local: Arc::new(local),
+        stage_in_local: None,
     };
 
     let mut skybox: Option<Skybox> = None;
@@ -248,6 +278,17 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
                 }
                 xr::Event::EventsLost(e) => {
                     log::warn!("lost {} events", e.lost_event_count());
+                    playspace_mover.stage_changed();
+                }
+                xr::Event::ReferenceSpaceChangePending(e)
+                    if e.reference_space_type() == xr::ReferenceSpaceType::STAGE =>
+                {
+                    playspace_mover.stage_changed();
+                }
+                xr::Event::ReferenceSpaceChangePending(e)
+                    if e.reference_space_type() == xr::ReferenceSpaceType::LOCAL =>
+                {
+                    playspace_mover.local_changed();
                 }
                 xr::Event::MainSessionVisibilityChangedEXTX(e) => {
                     main_session_visible = e.visible();
@@ -316,12 +357,18 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             continue 'main_loop;
         }
 
+        playspace_mover.follow_outside_move(&mut overlays, &mut app);
+        playspace_mover.measure_local(&mut app, &xr_state, xr_state.predicted_display_time);
+        xr_state.stage_in_local = playspace_mover.stage_in_local();
+
         app.input_state.pre_update();
         input_source.update(&xr_state, &mut app)?;
         app.input_state.post_update(&app.session);
 
         if let Some(ref mut blocker) = blocker {
-            blocker.update(&mut app);
+            // the playspace mover's state is from the last frame, one frame late
+            let playspace_block = playspace_mover.blocks_game_input(&app.session.config);
+            blocker.update(&mut app, playspace_block);
         }
 
         if app.input_state.just_pressed(|s| s.show_hide) {
@@ -344,6 +391,7 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         }
 
         playspace_mover.update(&mut overlays, &mut app);
+        xr_state.stage_in_local = playspace_mover.stage_in_local();
 
         for o in overlays.values_mut() {
             o.after_input(&mut app)?;

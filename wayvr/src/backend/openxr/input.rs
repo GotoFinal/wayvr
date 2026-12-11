@@ -97,7 +97,7 @@ impl OpenXrInputSource {
             None
         };
 
-        let loc = xr.view.locate(&xr.stage, xr.predicted_display_time)?;
+        let loc = xr.locate_in_stage(&xr.view)?;
         let hmd = posef_to_transform(&loc.pose);
         let mut hmd_tracked = true;
         if loc
@@ -267,7 +267,7 @@ impl OpenXrPointer {
     }
 
     fn locate_tracked_pose(&self, xr: &XrState) -> anyhow::Result<Option<Affine3A>> {
-        let location = self.space.locate(&xr.stage, xr.predicted_display_time)?;
+        let location = xr.locate_in_stage(&self.space)?;
         let required_flags = xr::SpaceLocationFlags::ORIENTATION_VALID
             | xr::SpaceLocationFlags::ORIENTATION_TRACKED
             | xr::SpaceLocationFlags::POSITION_VALID;
@@ -362,7 +362,7 @@ impl OpenXrPointer {
         xr: &XrState,
         lerp_factor: Option<f32>,
     ) -> anyhow::Result<()> {
-        let location = self.space.locate(&xr.stage, xr.predicted_display_time)?;
+        let location = xr.locate_in_stage(&self.space)?;
         if location
             .location_flags
             .contains(xr::SpaceLocationFlags::ORIENTATION_VALID)

@@ -92,7 +92,8 @@
 				"CLICK_MODIFIER_MIDDLE": "Modyfikator środkowego przycisku myszy",
 				"MOVE_MOUSE": "Przesuń mysz (jeśli domyślnie wyłączona)",
 				"SCROLL": "Przewijanie*",
-				"SPACE_RESET_ROTATION": "Reset obrotu przestrzeni gry"
+				"SPACE_RESET_ROTATION": "Reset obrotu przestrzeni gry",
+				"SPACE_FLY": "Lot przy obrocie przestrzeni gry (analogowo)"
 			},
 			"LEFT": "Lewy",
 			"RIGHT": "Prawy",
@@ -224,6 +225,10 @@
 		"SPACE_GRAVITY_FLOOR_HEIGHT": "Wysokość podłogi",
 		"SPACE_GRAVITY_FLOOR_HEIGHT_HELP": "Pozycja Y podłogi. Grawitacja zatrzymuje się na tej wysokości.",
 		"SPACE_ROTATE_UNLOCKED": "Pozwól na obrót przestrzeni gry we wszystkich osiach",
+		"SPACE_ROTATE_STICK": "Gałka obraca przestrzeń gry przy obrocie we wszystkich osiach",
+		"SPACE_ROTATE_STICK_SPEED": "Prędkość obrotu gałką (°/s)",
+		"SPACE_FLY_SPEED": "Prędkość lotu przy obrocie (m/s)",
+		"SPACE_FLY_TILT": "Pochylenie kierunku lotu w dół (°)",
 		"TROUBLESHOOTING": "Rozwiązywanie problemów",
 		"UI_GRADIENT_INTENSITY": "Intensywność gradientu UI",
 		"UPRIGHT_SCREEN_FIX": "Korekta pionowego ekranu",

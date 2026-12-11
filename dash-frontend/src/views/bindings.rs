@@ -699,7 +699,7 @@ fn input_row(
 			.collect(),
 	)?;
 
-	let is_scroll_value = action == XrBindingAction::Scroll && kind != XrPathKind::Bool && input.region.is_none();
+	let is_value = action.reads_value() && kind != XrPathKind::Bool && input.region.is_none();
 
 	if kind == XrPathKind::Vec2 {
 		let items = std::iter::once(None)
@@ -724,13 +724,13 @@ fn input_row(
 			let dz = input.deadzone.unwrap_or(region.default_deadzone());
 			value_slider(mp, row, "APP_SETTINGS.BINDINGS.DEADZONE", dz, bi, ii)?;
 		}
-		(XrPathKind::Analog | XrPathKind::Vec2, None) if !is_scroll_value => {
+		(XrPathKind::Analog | XrPathKind::Vec2, None) if !is_value => {
 			threshold_slider(mp, row, input.threshold, bi, ii)?;
 		}
 		_ => {}
 	}
 
-	if !is_scroll_value {
+	if !is_value {
 		let cur = if input.invert { "inverted" } else { "normal" };
 		dropdown(
 			mp,

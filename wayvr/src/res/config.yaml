@@ -137,6 +137,20 @@
 ## can rotate in any axis. Imagine horizon mode².
 #space_rotate_unlocked: false
 
+## While an all-axes playspace rotation is held, the thumbsticks
+## turn the playspace too (X: roll around the head's forward axis,
+## Y: pitch around its right axis; no yaw).
+#space_rotate_stick: false
+## Degrees per second at full thumbstick deflection
+#space_rotate_stick_speed: 180.0
+
+## While a playspace rotation is held, the space_fly binding
+## (e.g. the trigger) flies where its hand points.
+## Meters per second at a full press
+#space_fly_speed: 4.0
+## Degrees the fly direction is tilted down from the pointer's aim
+#space_fly_tilt: 25.0
+
 ## Space gravity: downward acceleration speed
 #space_gravity_gravity: 2.0
 

@@ -193,11 +193,13 @@ impl LinePool {
             line.swapchain.ensure_image_released()?;
 
             if let Some(inner) = line.maybe_line.take() {
+                let (space, transform) =
+                    xr.overlay_space(helpers::posef_to_transform(&inner.pose));
                 let quad = xr::CompositionLayerQuad::new()
-                    .pose(inner.pose)
+                    .pose(helpers::transform_to_posef(&transform))
                     .sub_image(line.swapchain.get_subimage(0))
                     .eye_visibility(xr::EyeVisibility::BOTH)
-                    .space(&xr.stage)
+                    .space(space)
                     .size(xr::Extent2Df {
                         width: LINE_WIDTH,
                         height: inner.length,
