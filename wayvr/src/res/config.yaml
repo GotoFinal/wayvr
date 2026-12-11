@@ -98,9 +98,24 @@
 ## Do not block input when the watch is hovered.
 #block_game_input_ignore_watch: true
 
-## Monado/WiVRn only. Do not send hand poses when interacting with the
-## keyboard.
-#block_poses_on_kbd_interaction: true
+## Monado only, with block_game_input: what the game gets while an overlay
+## is pointed at. Pass: as usual. Hold: what it had when you started
+## pointing (a held grip stays held, a pushed stick keeps walking).
+## Block: nothing. Needs Monado's libmonado 1.18 (local dev build);
+## older Monado blocks the buttons, triggers and thumbsticks and passes
+## the poses.
+#block_game_input_poses: Pass
+#block_game_input_buttons: Hold
+#block_game_input_triggers: Hold
+#block_game_input_thumbsticks: Hold
+
+## Monado 1.18 only. The game gets no thumbstick input while overlays are
+## shown, even when not pointed at, so a drifting stick can't move you.
+#block_game_thumbsticks_while_shown: false
+
+## Monado/WiVRn only. Keep the game's hand poses where they were while
+## typing on the keyboard (Monado older than 1.18: don't send them).
+#block_poses_on_kbd_interaction: false
 
 ## How fast to drag when the space drag feature is activated
 #space_drag_multiplier: 1.0

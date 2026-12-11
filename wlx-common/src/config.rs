@@ -156,6 +156,51 @@ impl From<HandsfreeAltTab> for HandsfreePointer {
 	}
 }
 
+/// What the game gets for one kind of input while WayVR takes the controllers (Monado only).
+#[derive(
+	Debug,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	PartialOrd,
+	Ord,
+	Serialize,
+	Deserialize,
+	AsRefStr,
+	EnumString,
+	EnumProperty,
+	VariantArray,
+)]
+pub enum GameInputMode {
+	/// The live values.
+	#[strum(props(
+		Translation = "APP_SETTINGS.OPTION.GAME_INPUT_PASS",
+		Tooltip = "APP_SETTINGS.OPTION.GAME_INPUT_PASS_HELP"
+	))]
+	Pass,
+	/// The values the game saw when blocking started: a held grip stays held, a pushed stick stays pushed.
+	#[strum(props(
+		Translation = "APP_SETTINGS.OPTION.GAME_INPUT_HOLD",
+		Tooltip = "APP_SETTINGS.OPTION.GAME_INPUT_HOLD_HELP"
+	))]
+	Hold,
+	/// Nothing: released, centered, untracked.
+	#[strum(props(
+		Translation = "APP_SETTINGS.OPTION.GAME_INPUT_BLOCK",
+		Tooltip = "APP_SETTINGS.OPTION.GAME_INPUT_BLOCK_HELP"
+	))]
+	Block,
+}
+
+const fn def_game_input_pass() -> GameInputMode {
+	GameInputMode::Pass
+}
+
+const fn def_game_input_hold() -> GameInputMode {
+	GameInputMode::Hold
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ChromaKeyParams {
 	pub hsv_min: [f32; 3],
@@ -568,7 +613,29 @@ pub struct GeneralConfig {
 	#[serde(default = "def_true")]
 	pub block_game_input_ignore_watch: bool,
 
-	#[serde(default = "def_true")]
+	/// With `block_game_input`, while an overlay is pointed at: what the game gets for the
+	/// controller poses, buttons, triggers and thumbsticks. Monado 1.18 (local dev build); older
+	/// Monado blocks the inputs and passes the poses.
+	#[serde(default = "def_game_input_pass")]
+	pub block_game_input_poses: GameInputMode,
+
+	#[serde(default = "def_game_input_hold")]
+	pub block_game_input_buttons: GameInputMode,
+
+	#[serde(default = "def_game_input_hold")]
+	pub block_game_input_triggers: GameInputMode,
+
+	#[serde(default = "def_game_input_hold")]
+	pub block_game_input_thumbsticks: GameInputMode,
+
+	/// The game's thumbsticks are blocked while overlays are shown, pointed at or not, so a
+	/// drifting stick can't move you. Monado 1.18 (local dev build).
+	#[serde(default)]
+	pub block_game_thumbsticks_while_shown: bool,
+
+	/// Hold the game's controller poses where they are while typing on the keyboard (block them on
+	/// Monado older than 1.18).
+	#[serde(default)]
 	pub block_poses_on_kbd_interaction: bool,
 
 	#[serde(default = "def_one")]
@@ -763,7 +830,12 @@ pub struct GeneralConfig {
 pub enum SettingType {
 	AllowSliding,
 	BlockGameInput,
+	BlockGameInputButtons,
 	BlockGameInputIgnoreWatch,
+	BlockGameInputPoses,
+	BlockGameInputThumbsticks,
+	BlockGameInputTriggers,
+	BlockGameThumbsticksWhileShown,
 	BlockPosesOnKbdInteraction,
 	CaptureMethod,
 	ClickFreezeTimeMs,
@@ -845,6 +917,7 @@ impl SettingType {
 			Self::AllowSliding => SettingVarRef::Bool(&mut config.allow_sliding),
 			Self::BlockGameInput => SettingVarRef::Bool(&mut config.block_game_input),
 			Self::BlockGameInputIgnoreWatch => SettingVarRef::Bool(&mut config.block_game_input_ignore_watch),
+			Self::BlockGameThumbsticksWhileShown => SettingVarRef::Bool(&mut config.block_game_thumbsticks_while_shown),
 			Self::BlockPosesOnKbdInteraction => SettingVarRef::Bool(&mut config.block_poses_on_kbd_interaction),
 			Self::Clock12h => SettingVarRef::Bool(&mut config.clock_12h),
 			Self::DoubleCursorFix => SettingVarRef::Bool(&mut config.double_cursor_fix),

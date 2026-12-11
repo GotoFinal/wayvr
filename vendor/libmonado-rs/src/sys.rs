@@ -389,4 +389,24 @@ pub struct MonadoApi {
 			out_gpu_load_percent: *mut f32,
 		) -> MndResult,
 	>,
+
+	// === API version 1.18 (local Monado dev build) ===
+	/// Set the mode of each kind of IO for a client, on behalf of this connection.
+	mnd_root_set_client_io_modes: Option<
+		unsafe extern "C" fn(
+			root: MndRootPtr,
+			client_id: u32,
+			modes: *const u32,
+			mode_count: u32,
+		) -> MndResult,
+	>,
+	/// The modes of each kind of IO that apply to a client, from every connection.
+	mnd_root_get_client_io_modes: Option<
+		unsafe extern "C" fn(
+			root: MndRootPtr,
+			client_id: u32,
+			out_modes: *mut u32,
+			mode_count: u32,
+		) -> MndResult,
+	>,
 }

@@ -717,6 +717,35 @@ pub trait ClientLogic: MonadoRef {
 		Ok(())
 	}
 
+	/// Set what this client gets for each kind of IO, on behalf of this connection, until set
+	/// again or until this connection closes. Since API version 1.18 (local Monado dev build).
+	fn set_io_modes(&mut self, modes: IoModes) -> Result<(), MndResult> {
+		let monado = self.monado();
+		let raw = modes.to_raw();
+		unsafe {
+			monado
+				.api
+				.mnd_root_set_client_io_modes(monado.root, self.id(), raw.as_ptr(), raw.len() as u32)
+				.ok_or(MndResult::ErrorInvalidVersion)?
+				.to_result()?;
+		}
+		Ok(())
+	}
+
+	/// The modes that apply to this client, from every connection. Since API version 1.18.
+	fn io_modes(&mut self) -> Result<IoModes, MndResult> {
+		let monado = self.monado();
+		let mut raw = [0u32; IoModes::COUNT];
+		unsafe {
+			monado
+				.api
+				.mnd_root_get_client_io_modes(monado.root, self.id(), raw.as_mut_ptr(), raw.len() as u32)
+				.ok_or(MndResult::ErrorInvalidVersion)?
+				.to_result()?;
+		}
+		Ok(IoModes::from_raw(raw))
+	}
+
 	fn set_io_blocks(&mut self, block_flags: FlagSet<BlockFlags>) -> Result<(), MndResult> {
 		let monado = self.monado();
 		unsafe {
@@ -727,6 +756,73 @@ pub trait ClientLogic: MonadoRef {
 				.to_result()?;
 		}
 		Ok(())
+	}
+}
+
+/// What a client gets for one kind of IO. When several connections set modes, the strictest
+/// applies: `Zero` over `Hold` over `Pass`.
+#[repr(u32)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum IoMode {
+	/// The live values.
+	#[default]
+	Pass = 0,
+	/// The values the client saw when holding started. Poses: the controllers stay where they
+	/// were. Not for hand tracking and outputs.
+	Hold = 1,
+	/// Inputs read as zero, poses as untracked, outputs are dropped.
+	Zero = 2,
+}
+
+impl IoMode {
+	const fn from_raw(raw: u32) -> Self {
+		match raw {
+			1 => Self::Hold,
+			2 => Self::Zero,
+			_ => Self::Pass,
+		}
+	}
+}
+
+/// A mode for each kind of IO, see [`ClientLogic::set_io_modes`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct IoModes {
+	/// Poses of everything but the head.
+	pub poses: IoMode,
+	pub hand_tracking: IoMode,
+	/// Clicks and touches.
+	pub buttons: IoMode,
+	/// Triggers, grip, force.
+	pub triggers: IoMode,
+	/// Thumbsticks and trackpads.
+	pub thumbsticks: IoMode,
+	/// Haptics.
+	pub outputs: IoMode,
+}
+
+impl IoModes {
+	const COUNT: usize = 6;
+
+	const fn to_raw(self) -> [u32; Self::COUNT] {
+		[
+			self.poses as u32,
+			self.hand_tracking as u32,
+			self.buttons as u32,
+			self.triggers as u32,
+			self.thumbsticks as u32,
+			self.outputs as u32,
+		]
+	}
+
+	const fn from_raw(raw: [u32; Self::COUNT]) -> Self {
+		Self {
+			poses: IoMode::from_raw(raw[0]),
+			hand_tracking: IoMode::from_raw(raw[1]),
+			buttons: IoMode::from_raw(raw[2]),
+			triggers: IoMode::from_raw(raw[3]),
+			thumbsticks: IoMode::from_raw(raw[4]),
+			outputs: IoMode::from_raw(raw[5]),
+		}
 	}
 }
 

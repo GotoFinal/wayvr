@@ -368,7 +368,7 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         if let Some(ref mut blocker) = blocker {
             // the playspace mover's state is from the last frame, one frame late
             let playspace_block = playspace_mover.blocks_game_input(&app.session.config);
-            blocker.update(&mut app, playspace_block);
+            blocker.update(&mut app, playspace_block, overlays.is_set_shown());
         }
 
         if app.input_state.just_pressed(|s| s.show_hide) {
@@ -631,7 +631,7 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         }
     } // main_loop
 
-    if let (Some(blocker), Some(monado)) = (blocker, app.monado_state.as_mut()) {
+    if let (Some(mut blocker), Some(monado)) = (blocker, app.monado_state.as_mut()) {
         blocker.unblock(&mut monado.ipc);
     }
 

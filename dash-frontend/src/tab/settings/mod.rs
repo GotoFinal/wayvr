@@ -281,6 +281,10 @@ impl<T> Tab<T> for TabSettings<T> {
 	}
 }
 
+fn game_input_mode(value: &str) -> wlx_common::config::GameInputMode {
+	wlx_common::config::GameInputMode::from_str(value).expect("Invalid enum value!")
+}
+
 trait SettingTypeImpl {
 	fn get_translation(&self) -> Result<&'static str, &'static str>;
 	fn get_enum_title(&self, config: &mut GeneralConfig) -> Translation;
@@ -313,6 +317,10 @@ impl SettingTypeImpl for SettingType {
 
 	fn set_enum(self, config: &mut GeneralConfig, value: &str) {
 		match self {
+			Self::BlockGameInputButtons => config.block_game_input_buttons = game_input_mode(value),
+			Self::BlockGameInputPoses => config.block_game_input_poses = game_input_mode(value),
+			Self::BlockGameInputThumbsticks => config.block_game_input_thumbsticks = game_input_mode(value),
+			Self::BlockGameInputTriggers => config.block_game_input_triggers = game_input_mode(value),
 			Self::CaptureMethod => {
 				config.capture_method = wlx_common::config::CaptureMethod::from_str(value).expect("Invalid enum value!")
 			}
@@ -362,6 +370,11 @@ impl SettingTypeImpl for SettingType {
 		match self {
 			Self::BlockGameInputIgnoreWatch => Some("APP_SETTINGS.BLOCK_GAME_INPUT_IGNORE_WATCH_HELP"),
 			Self::BlockPosesOnKbdInteraction => Some("APP_SETTINGS.BLOCK_POSES_ON_KBD_INTERACTION_HELP"),
+			Self::BlockGameInputButtons
+			| Self::BlockGameInputPoses
+			| Self::BlockGameInputThumbsticks
+			| Self::BlockGameInputTriggers => Some("APP_SETTINGS.BLOCK_GAME_INPUT_MODE_HELP"),
+			Self::BlockGameThumbsticksWhileShown => Some("APP_SETTINGS.BLOCK_GAME_THUMBSTICKS_WHILE_SHOWN_HELP"),
 			Self::CaptureMethod => Some("APP_SETTINGS.CAPTURE_METHOD_HELP"),
 			Self::DefaultCurvature => Some("APP_SETTINGS.OVERLAY_DEFAULTS_HELP"),
 			Self::DefaultOpacity => Some("APP_SETTINGS.OVERLAY_DEFAULTS_HELP"),
@@ -441,6 +454,10 @@ impl SettingTypeImpl for SettingType {
 
 	fn get_enum_title(&self, config: &mut GeneralConfig) -> Translation {
 		match self {
+			Self::BlockGameInputButtons => Self::get_enum_title_inner(config.block_game_input_buttons),
+			Self::BlockGameInputPoses => Self::get_enum_title_inner(config.block_game_input_poses),
+			Self::BlockGameInputThumbsticks => Self::get_enum_title_inner(config.block_game_input_thumbsticks),
+			Self::BlockGameInputTriggers => Self::get_enum_title_inner(config.block_game_input_triggers),
 			Self::CaptureMethod => Self::get_enum_title_inner(config.capture_method),
 			Self::DefaultPositioning => Self::get_enum_title_inner(config.default_positioning),
 			Self::InputCaptureMethod => Self::get_enum_title_inner(config.wvr_input_capture),
@@ -463,6 +480,11 @@ impl SettingTypeImpl for SettingType {
 			Self::BlockGameInput => Ok("APP_SETTINGS.BLOCK_GAME_INPUT"),
 			Self::BlockGameInputIgnoreWatch => Ok("APP_SETTINGS.BLOCK_GAME_INPUT_IGNORE_WATCH"),
 			Self::BlockPosesOnKbdInteraction => Ok("APP_SETTINGS.BLOCK_POSES_ON_KBD_INTERACTION"),
+			Self::BlockGameInputButtons => Ok("APP_SETTINGS.BLOCK_GAME_INPUT_BUTTONS"),
+			Self::BlockGameInputPoses => Ok("APP_SETTINGS.BLOCK_GAME_INPUT_POSES"),
+			Self::BlockGameInputThumbsticks => Ok("APP_SETTINGS.BLOCK_GAME_INPUT_THUMBSTICKS"),
+			Self::BlockGameInputTriggers => Ok("APP_SETTINGS.BLOCK_GAME_INPUT_TRIGGERS"),
+			Self::BlockGameThumbsticksWhileShown => Ok("APP_SETTINGS.BLOCK_GAME_THUMBSTICKS_WHILE_SHOWN"),
 			Self::CaptureMethod => Ok("APP_SETTINGS.CAPTURE_METHOD"),
 			Self::ClickFreezeTimeMs => Ok("APP_SETTINGS.CLICK_FREEZE_TIME_MS"),
 			Self::Clock12h => Ok("APP_SETTINGS.CLOCK_12H"),

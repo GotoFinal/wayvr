@@ -4,6 +4,7 @@ use wgui::layout::{Layout, LayoutTask};
 use wgui::parser::TemplateParams;
 use wgui::{components::button::ComponentButton, layout::WidgetID, parser::Fetchable, task::Tasks};
 use wlx_common::XrBackend;
+use wlx_common::config::GameInputMode;
 use wlx_common::dash_interface::DashBackendTask;
 
 use crate::frontend::FrontendTask;
@@ -16,7 +17,7 @@ use crate::{
 	frontend::FrontendTasks,
 	tab::settings::{
 		SettingType, SettingsMountParams, SettingsTab,
-		macros::{options_category, options_checkbox},
+		macros::{options_category, options_checkbox, options_dropdown},
 	},
 	views::{ViewUpdateParams, input_profiles},
 };
@@ -236,6 +237,12 @@ impl State {
 
 			if par.feats.monado {
 				// monado-only
+				// fork: per-kind game input modes (Monado with libmonado 1.18)
+				options_dropdown::<GameInputMode>(par.mp, c, &SettingType::BlockGameInputPoses)?;
+				options_dropdown::<GameInputMode>(par.mp, c, &SettingType::BlockGameInputButtons)?;
+				options_dropdown::<GameInputMode>(par.mp, c, &SettingType::BlockGameInputTriggers)?;
+				options_dropdown::<GameInputMode>(par.mp, c, &SettingType::BlockGameInputThumbsticks)?;
+				options_checkbox(par.mp, c, SettingType::BlockGameThumbsticksWhileShown)?;
 				options_checkbox(par.mp, c, SettingType::BlockPosesOnKbdInteraction)?;
 			}
 		}
