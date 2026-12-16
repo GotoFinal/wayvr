@@ -186,6 +186,13 @@ impl PlayspaceMover {
                 data.pose.matrix3 = Mat3A::from_quat(Quat::from_affine3(&data.pose).normalize());
             }
 
+            if !data.pose.is_finite() || !new_hand.is_finite() {
+                // a bad hand or head pose this frame: keep the last good offset
+                data.pose = before_pose;
+                self.rotate = Some(data);
+                return;
+            }
+
             data.hand_pose = new_hand;
 
             if let Some(res_step) =
@@ -226,9 +233,7 @@ impl PlayspaceMover {
                     .ipc
                     .get_reference_space_offset(ReferenceSpaceType::Stage)
                     .log_err("Could not get reference space offset.")
-                    .map(|p| {
-                        Affine3A::from_rotation_translation(p.orientation.into(), p.position.into())
-                    })
+                    .map(|p| offset_transform(&p))
                 else {
                     return;
                 };
@@ -301,12 +306,7 @@ impl PlayspaceMover {
                         .ipc
                         .get_reference_space_offset(ReferenceSpaceType::Stage)
                         .log_err("Could not get reference space offset.")
-                        .map(|p| {
-                            Affine3A::from_rotation_translation(
-                                p.orientation.into(),
-                                p.position.into(),
-                            )
-                        })
+                        .map(|p| offset_transform(&p))
                     else {
                         return;
                     };
@@ -572,10 +572,29 @@ impl PlayspaceMover {
     }
 }
 
+/// The offset as a transform, with its rotation normalized (a drifted or broken offset left by an
+/// earlier run would otherwise be carried into the next drag or rotation).
+fn offset_transform(pose: &Pose) -> Affine3A {
+    let rot: Quat = pose.orientation.into();
+    let rot = if rot.is_finite() && rot.length_squared() > 1e-6 {
+        rot.normalize()
+    } else {
+        Quat::IDENTITY
+    };
+    let pos: Vec3 = pose.position.into();
+    Affine3A::from_rotation_translation(rot, if pos.is_finite() { pos } else { Vec3::ZERO })
+}
+
 fn apply_offset(transform: Affine3A, monado: &mut Monado) {
+    let orientation = Quat::from_affine3(&transform).normalize();
+    if !orientation.is_finite() || !transform.translation.is_finite() {
+        // the runtime would hand this on to every app as its pose
+        log::warn!("Not setting a non-finite playspace offset: {transform:?}");
+        return;
+    }
     let pose = Pose {
         position: transform.translation.into(),
-        orientation: Quat::from_affine3(&transform).into(),
+        orientation: orientation.into(),
     };
     let _ = monado.set_reference_space_offset(ReferenceSpaceType::Stage, pose);
 }
