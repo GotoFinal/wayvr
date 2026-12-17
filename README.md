@@ -1,3 +1,49 @@
+Disclaimer: This fork is part of my Linux/VR setup to make it usable compared to my old Windows setup. Most fixes are designed to only work for me and my setup and to integrate with my other forks. Use at your own risk and expect it to not work for your needs. A lot of code is AI slop mess. My goal is to clean it up, commit by commit, and push upstream so that hopefully one day I don't need to have half of KDE and the VR stack forked just to make the system usable.  
+My setup: Fedora, KDE, Nvidia. VR: BSB2. Mostly default setups.  
+You can find full details on my current VR setup here: https://github.com/GotoFinal/linux-vr-setup
+
+Many features only work on my [monado](https://github.com/GotoFinal/monado) fork.
+
+## List of changes
+
+### KDE Plasma
+
+- **Screens captured straight from KWin** screens are streamed through KWin's own API. As I can't be bothered with these shitty sharing prompts that forget what I allowed every 3 days and be unreadable mess when you get 10 at once and you don't know what was the intended selection. 
+- **Single windows as overlays.** You can use any window in the overlay, like in xsoverlay. With actual input and not just useless mirror.
+- **Supports screen changes.** So like disconnected screens, new screens etc.
+
+### Grabbing and moving overlays
+
+- **XSOverlay-like grabbing system**, I really liked my Windows setup with each window being free to move anywhere and easy zoom in/out, so I copied the feel of XSOverlay.
+
+### Input bindings
+
+- **Generic bindings engine and editor.** Just allows more complex bindings, with some questionable changes. I prefer to have separate keys for left/right click too. 
+- **Haptics for overlay interactions.** Better haptic feedback as default one just kinda didn't work on index, and triggered at weird times like hovering over the key but not when pressing it???
+- **Hold the game's input while pointing at overlays** very personal change and mostly VRC focused, but I often use overlay to stop myself from walking by accident, so I want it to always restrict these inputs. Also the input blocking does not reset the currently hold keys, so grabbed stuff stays grabbed etc.
+
+### Playspace
+
+- **`space_controls_only_when_hidden`.** Playspace drag and rotate only work with overlay closed so they don't conflict with my other bindings.
+- **`space_reset_rotation` action.** To reset only the rotation without the position.
+- **Thumbstick turn and flying while rotating.** While a free rotation is held, the thumbstick rolls and pitches the playspace around the head (`space_rotate_stick`), and a `space_fly` input flies where its pointer points (`space_fly_speed`, `space_fly_tilt`). Kinda funny to use, idk, felt bored and now I speeen.
+- **Follow other programs' playspace moves.** So if you have other application messing with offsets, it feels the same as when doing it yourself, no weird ghosting or overlays moving away.
+- **Never send a broken playspace offset.** I think this got fixed upstream, at least the root cause of free rotation going too fast, I left my extra code guarding the overall outputs.
+
+### Keyboard
+
+- Just made the kayboard more responsive and less cluttered with labels I don't care about. So key labels react to shift/alt press.
+- Customizable row height etc, so I could make some less useful keys like all the F-keys smaller, without removing them.
+
+PS: idk if these changes work for other languages and keyboard layouts. 
+
+### Dashboard (Monado tab)
+
+- **Monado render controls**, Most or all of these are for my monado fork, but allows me to control my render resolution, frame rate limits, enable/disable better supersample filter, and control the dynamic resolution settings.
+- **Bigscreen Beyond brightness.** I like to be able to change it quickly...
+
+---
+
 ![WayVR splash screen header](https://github.com/wayvr-org/wayvr/blob/guide/wayvr-readme-header.webp?raw=true)
 
 # WayVR (previously WlxOverlay-S)
